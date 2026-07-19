@@ -80,41 +80,19 @@ Use a dedicated Robinhood Testnet-only private key:
 MODE=live MARKET_FILE= PRIVATE_KEY=0x... npm start
 ```
 
-Do not reuse a wallet key that is valid on a network containing real assets. Test new sizing and risk settings in paper mode before enabling live execution.
+Do not reuse a wallet key that is valid on a network containing real assets. Start with the default `9.99 USDG`, one-open-position limit and daily loss limits unchanged.
 
 For unattended macOS operation, make `scripts/run.sh` executable, replace `REPLACE_WITH_PROJECT_PATH` in `deploy/com.gridarena.bot.plist.example`, copy the plist to `~/Library/LaunchAgents/com.gridarena.bot.plist`, and load it with `launchctl`. The process restarts automatically and writes logs under `data/`.
 
-To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-btc.sh`. It reuses the wallet and common settings in `.env`, selects the BTC Arena contract, stores state in `data/state-btc.json`, and defaults BTC's one-minute stability threshold to $20. Override that threshold with `BTC_MAX_PRICE_CHANGE` if needed.
+To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-btc.sh`. It reuses the wallet and common settings in `.env`, selects the BTC Arena contract, and stores state in `data/state-btc.json`. The BTC profile uses a volatility-contraction filter: five samples must remain within a $15 one-minute range and the price must stay outside the outer 15% of its cell. A terminal-price probability model and market-regime filter then require at least 5% expected edge after recalculating the multiplier for the final order size.
 
-The NVDA launcher applies the leaderboard-derived closed-market profile: it evaluates the current round plus three future five-minute rounds, accepts entries 2-20 minutes before settlement, permits at most two wallet-wide open positions, and stops after three consecutive losses. BTC remains current-round only with a single wallet-wide open position because the high-win-rate leaderboard sample for BTC is too small.
+The NVDA launcher applies the leaderboard-derived closed-market profile: it evaluates the current round plus three future five-minute rounds, accepts entries 2-20 minutes before settlement, permits at most two wallet-wide open positions, and stops after three consecutive losses. BTC remains current-round only and permits two wallet-wide open positions when both pass independent expected-value and exposure checks.
 
-`MAX_DAILY_STAKE_USDG=0` disables the daily stake cap. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
+Both PM2 profiles use approximately one-third Kelly sizing and allow a high-edge order to use up to 20% of available bankroll. There is no separate absolute order ceiling or daily turnover cap, supporting leaderboard volume when positive-edge opportunities persist. Same-range exposure is limited to 30%. A 30% wallet-wide daily net loss triggers one two-hour cooldown, then trading resumes the same day even if net PnL remains below that threshold. NVDA pauses after three consecutive losses; BTC pauses after two. All cooldowns persist across restarts and last no more than two hours.
 
-The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility.
+The daily loss circuit breaker uses wallet-wide realized net PnL across BTC and NVDA. Profits from one asset offset losses from the other, so a wallet that gains `967.89 USDG` and then loses `340.07 USDG` remains approximately `627.82 USDG` positive and continues trading. Asset-specific consecutive-loss cooldowns still apply independently.
 
-## Dynamic position sizing
-
-PM2 live processes size each order from the wallet's currently available USDG balance. The defaults are:
-
-- Both assets evaluate five order amounts from 3% to 30% of bankroll.
-- The 30% value is a candidate ceiling, not an instruction to always select the largest order.
-- 5% of the available balance is always reserved.
-- Same-range exposure is capped at 30% of bankroll, so the configured candidate ceiling remains reachable.
-- Daily loss budgets are 15% for NVDA and 5% for BTC, a combined maximum of 20% of bankroll.
-
-Bankroll is calculated as available USDG plus stake currently locked in open positions. The live candidate floor is `MIN_TRADE_BALANCE_FRACTION=0.03` and the ceiling is `MAX_TRADE_BALANCE_FRACTION=0.30`. Available balance after the 5% reserve can further lower the candidate ceiling; if it cannot fund the 3% bankroll floor, the order is skipped. Set both fraction values to `0` to return to the legacy fixed or single-percentage sizing settings. `risk_snapshot` log entries show the live balance, bankroll, candidate amounts, daily loss limit, and same-range exposure limit.
-
-The live market quote is always calculated with that exact dynamic order amount. The bot rejects a signal if the quoted amount and submitted amount differ. Candidate rounds are ranked by probability-adjusted expected return:
-
-```text
-score = estimated hit probability * actual payout multiplier - 1
-```
-
-Hit probability uses observed price-change variance scaled to the remaining settlement horizon, with a configurable volatility floor. NVDA requires at least 60% estimated hit probability and 10% expected return. BTC uses stricter defaults of 70% hit probability, 15% expected return, a 1.45x payout floor, and excludes the outer 10% of each price cell. These are filters, not guarantees; review live results before increasing risk.
-
-For every eligible bankroll, the live process quotes five amounts between the 3% floor and 30% ceiling. It also evaluates the current price row plus one row above and below across all configured settlement rounds. The submitted candidate maximizes expected dollar profit while remaining inside the existing position, same-range, daily-loss, and balance-reserve limits. Dynamic same-range exposure is floored at the 3% candidate minimum so a valid minimum order is not blocked solely by percentage rounding. A round is still processed at most once.
-
-Settled positions persist the model probability and whether the GridArena position actually hit its cell. Future estimates are calibrated against outcomes in the same probability neighborhood using a Bayesian prior with strength 20, so early samples cannot abruptly override the model. Skip logs include candidate counts and a breakdown of rejection reasons for later tuning.
+The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Both assets filter excessively volatile regimes and trends moving away from the current cell while allowing trends that move back toward its center.
 
 For 24/7 Windows or Linux VPS operation with both markets, install PM2 and start the included process file:
 
@@ -124,6 +102,13 @@ pm2 start ecosystem.config.cjs
 pm2 save
 pm2 status
 pm2 logs
+```
+
+After changing the process file, reload its environment explicitly so PM2 does not retain stale risk settings:
+
+```bash
+pm2 restart ecosystem.config.cjs --update-env
+pm2 save
 ```
 
 Configure PM2 startup using `pm2 startup` on Linux. On Windows Server, install `pm2-windows-startup`, run `pm2-startup install`, and then run `pm2 save`. PM2 restarts either bot after an unexpected exit; the VPS itself must remain powered on and connected.

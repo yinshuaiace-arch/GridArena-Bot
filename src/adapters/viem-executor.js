@@ -45,14 +45,6 @@ export class ViemExecutor {
     return { id: prepared.trackingUuids?.[0], txHash, submittedAmount: order.amount };
   }
 
-  async balance() {
-    const value = await this.publicClient.readContract({
-      address: this.config.usdgContract, abi: erc20Abi, functionName: 'balanceOf',
-      args: [this.account.address]
-    });
-    return Number(formatUnits(value, 6));
-  }
-
   async claimAll(asset) {
     const prepared = await this.api.prepareClaimAll(this.account.address, asset);
     if (!prepared.claimable_ids?.length) return { claimed: false, ids: [] };
@@ -61,4 +53,11 @@ export class ViemExecutor {
   }
 
   async positions(status = '') { return this.api.positions(this.account.address, status); }
+
+  async availableBalance() {
+    const balance = await this.publicClient.readContract({
+      address: this.config.usdgContract, abi: erc20Abi, functionName: 'balanceOf', args: [this.account.address]
+    });
+    return Number(formatUnits(balance, 6));
+  }
 }

@@ -1,17 +1,18 @@
 import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
-import { evaluateSignal, selectBestEvaluatedSignal } from './strategy.js';
-import { recordOpened, recordSettlement, updateLossStreakCircuit } from './risk.js';
+import { evaluateSignal } from './strategy.js';
+import {
+  recordOpened, recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
+} from './risk.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
-import { dynamicRiskConfig } from './sizing.js';
 
 const config = loadConfig();
 const store = new StateStore(config.stateFile);
 const api = config.marketFile ? new FileMarket(config.marketFile) : new LiveMarket(config);
 const executor = config.mode === 'paper'
-  ? new PaperExecutor()
+  ? new PaperExecutor(config)
   : new (await import('./adapters/viem-executor.js')).ViemExecutor(config);
 const prices = [];
 let stopping = false;
@@ -20,21 +21,16 @@ const log = (event, data = {}) => console.log(JSON.stringify({ time: new Date().
 
 async function tick() {
   const state = await store.load();
-  let runtimeConfig = config;
+  state.availableBalance = await executor.availableBalance();
   if (config.mode === 'live') {
     const remote = await executor.positions();
-    const remoteOpen = remote.filter(item => String(item.status).toLowerCase() === 'open');
-    state.remoteOpenPositions = remoteOpen.length;
+    state.walletDailyPnl = walletDailyPnl(remote);
+    state.remoteOpenPositions = remote.filter(item => String(item.status).toLowerCase() === 'open').length;
     for (const local of state.positions.filter(item => item.status === 'open')) {
       const match = remote.find(item => String(item.id).toLowerCase() === String(local.id).toLowerCase());
       const status = String(match?.status || '').toLowerCase();
       if (['won', 'lost', 'refunded'].includes(status)) {
-        recordSettlement(
-          state,
-          local.id,
-          Number(match.payout || (status === 'refunded' ? local.amount : 0)),
-          status
-        );
+        recordSettlement(state, local.id, Number(match.payout || (status === 'refunded' ? local.amount : 0)));
         log('position_settled', { id: local.id, status, payout: match.payout });
       }
     }
@@ -42,51 +38,35 @@ async function tick() {
       const claim = await executor.claimAll(config.asset);
       if (claim.claimed) log('rewards_claimed', claim);
     }
-    const availableBalance = await executor.balance();
-    const openStake = remoteOpen.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const bankroll = availableBalance + openStake;
-    runtimeConfig = dynamicRiskConfig(config, { availableBalance, bankroll });
-    log('risk_snapshot', {
-      availableBalance: Number(availableBalance.toFixed(6)),
-      bankroll: Number(bankroll.toFixed(6)),
-      tradeAmount: runtimeConfig.amount,
-      candidateAmounts: runtimeConfig.candidateAmounts,
-      maxDailyLoss: runtimeConfig.maxDailyLoss,
-      maxSameRangeExposure: runtimeConfig.maxSameRangeExposure
-    });
   }
-  const circuit = updateLossStreakCircuit(state, runtimeConfig);
-  if (config.mode === 'live' || circuit.changed) await store.save(state);
+  const dailyCircuit = updateDailyLossCircuit(
+    state, state.walletDailyPnl ?? state.dailyPnl, state.availableBalance, config
+  );
+  if (dailyCircuit.resumed) log('daily_loss_cooldown_resumed');
+  if (dailyCircuit.blocked) {
+    if (config.mode === 'live' || dailyCircuit.changed) await store.save(state);
+    return log('skip', { reason: 'daily_loss_cooldown', resumesAt: new Date(dailyCircuit.resumesAt).toISOString() });
+  }
+  const circuit = updateLossStreakCircuit(state, config);
+  if (config.mode === 'live' || circuit.changed || dailyCircuit.changed) await store.save(state);
   if (circuit.resumed) log('loss_streak_resumed');
   if (circuit.blocked) {
     return log('skip', { reason: 'loss_streak_cooldown', resumesAt: new Date(circuit.resumesAt).toISOString() });
   }
-  const markets = api.currentMarkets
-    ? await api.currentMarkets(runtimeConfig.candidateAmounts)
-    : [await api.currentMarket(runtimeConfig.amount)];
+  const markets = api.currentMarkets ? await api.currentMarkets() : [await api.currentMarket()];
   for (const market of markets) market.timestamp ||= Date.now();
   const marketSample = markets[0];
-  prices.push({ timestamp: Date.now(), price: marketSample.price });
-  const oldest = Date.now() - Math.max(runtimeConfig.stabilitySeconds * 2000, 300000);
+  prices.push({ timestamp: marketSample.timestamp, price: marketSample.price });
+  const oldest = Date.now() - Math.max(config.stabilitySeconds * 2000, 300000);
   while (prices[0]?.timestamp < oldest) prices.shift();
 
-  const evaluated = markets.map(market => ({
-    market,
-    decision: evaluateSignal({ market, prices, state, config: runtimeConfig })
-  }));
-  const selected = selectBestEvaluatedSignal(evaluated);
+  const evaluated = markets.map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));
+  const selected = evaluated
+    .filter(item => item.decision.ok)
+    .sort((a, b) => b.decision.order.expectedEdge - a.decision.order.expectedEdge)[0];
   if (!selected) {
-    const best = evaluated[0];
-    const rejectionCounts = evaluated.reduce((counts, item) => {
-      counts[item.decision.reason] = (counts[item.decision.reason] || 0) + 1;
-      return counts;
-    }, {});
-    return log('skip', {
-      reason: best.decision.reason,
-      roundId: best.market.roundId,
-      candidates: evaluated.length,
-      rejectionCounts
-    });
+    const best = evaluated.sort((a, b) => b.market.multiplier - a.market.multiplier)[0];
+    return log('skip', { reason: best.decision.reason, roundId: best.market.roundId });
   }
   const { decision } = selected;
 

@@ -7,6 +7,8 @@ const emptyState = () => ({
   dailyPnl: 0,
   consecutiveLosses: 0,
   lossStreakBlockedUntil: 0,
+  dailyLossBlockedUntil: 0,
+  dailyLossTriggeredDay: '',
   remoteOpenPositions: 0,
   processedRounds: {},
   positions: []
@@ -24,11 +26,15 @@ export class StateStore {
     }
     const today = new Date().toISOString().slice(0, 10);
     state.lossStreakBlockedUntil ||= 0;
+    state.dailyLossBlockedUntil ||= 0;
+    state.dailyLossTriggeredDay ||= '';
     if (state.day !== today) {
       state.day = today;
       state.dailyStake = 0;
       state.dailyPnl = 0;
       state.consecutiveLosses = 0;
+      state.dailyLossBlockedUntil = 0;
+      state.dailyLossTriggeredDay = '';
     }
     return state;
   }
