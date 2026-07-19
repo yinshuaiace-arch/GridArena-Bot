@@ -34,6 +34,27 @@ export function walletDailyPnl(positions, now = new Date()) {
   return datedSettlements ? Number(pnl.toFixed(6)) : null;
 }
 
+export function updateDailyLossCircuit(state, dailyPnl, bankroll, config, now = Date.now()) {
+  const blockedUntil = Number(state.dailyLossBlockedUntil || 0);
+  if (blockedUntil > now) return { blocked: true, changed: false, resumesAt: blockedUntil };
+  if (blockedUntil > 0) {
+    state.dailyLossBlockedUntil = 0;
+    return { blocked: false, changed: true, resumed: true };
+  }
+  if (state.dailyLossTriggeredDay === state.day) return { blocked: false, changed: false };
+
+  const limits = [
+    Number(config.maxDailyLoss || 0),
+    Number(bankroll || 0) * Number(config.maxDailyLossFraction || 0)
+  ].filter(value => Number.isFinite(value) && value > 0);
+  if (!limits.length || dailyPnl > -Math.min(...limits)) return { blocked: false, changed: false };
+
+  const resumesAt = now + config.dailyLossCooldownSeconds * 1000;
+  state.dailyLossBlockedUntil = resumesAt;
+  state.dailyLossTriggeredDay = state.day;
+  return { blocked: true, changed: true, resumesAt };
+}
+
 export function updateLossStreakCircuit(state, config, now = Date.now()) {
   const blockedUntil = Number(state.lossStreakBlockedUntil || 0);
   if (blockedUntil > now) return { blocked: true, changed: false, resumesAt: blockedUntil };

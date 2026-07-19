@@ -38,6 +38,7 @@ export function loadConfig(env = process.env) {
     maxDailyStakeFraction: number(env, 'MAX_DAILY_STAKE_FRACTION', 0),
     maxDailyLoss: number(env, 'MAX_DAILY_LOSS_USDG', 30),
     maxDailyLossFraction: number(env, 'MAX_DAILY_LOSS_FRACTION', 0),
+    dailyLossCooldownSeconds: number(env, 'DAILY_LOSS_COOLDOWN_SECONDS', 7200),
     maxConsecutiveLosses: number(env, 'MAX_CONSECUTIVE_LOSSES', 2),
     lossStreakCooldownSeconds: number(env, 'LOSS_STREAK_COOLDOWN_SECONDS', 7200),
     maxOpenPositions: number(env, 'MAX_OPEN_POSITIONS', 1),
@@ -94,8 +95,9 @@ export function loadConfig(env = process.env) {
   if (!Number.isInteger(config.maxOpenPositions) || config.maxOpenPositions < 1) {
     throw new Error('MAX_OPEN_POSITIONS must be a positive integer');
   }
-  if (config.lossStreakCooldownSeconds < 0) {
-    throw new Error('LOSS_STREAK_COOLDOWN_SECONDS must not be negative');
+  if (config.lossStreakCooldownSeconds < 0 || config.dailyLossCooldownSeconds < 0
+    || config.lossStreakCooldownSeconds > 7200 || config.dailyLossCooldownSeconds > 7200) {
+    throw new Error('Cooldown seconds must be from 0 to 7200');
   }
   if (!Number.isInteger(config.lookaheadRounds) || config.lookaheadRounds < 0 || config.lookaheadRounds > 6) {
     throw new Error('LOOKAHEAD_ROUNDS must be an integer from 0 to 6');

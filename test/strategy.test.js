@@ -156,28 +156,6 @@ test('zero daily stake limit allows unlimited cumulative stake', () => {
   assert.equal(evaluateSignal({ market, prices, state: highStake, config }).reason, 'daily_stake_limit');
 });
 
-test('uses wallet-wide net profit before applying the daily loss circuit breaker', () => {
-  const timestamp = Date.now();
-  const market = { asset: 'btc', roundId: 'wallet-profit-buffer', price: 64550, gridWidth: 100,
-    multiplier: 2, secondsToClose: 90, timestamp };
-  const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
-  const profitableWallet = { ...state, dailyPnl: -340.068, walletDailyPnl: 627.822, availableBalance: 1000 };
-  const result = evaluateSignal({ market, prices, state: profitableWallet,
-    config: { ...config, maxDailyLoss: 0, maxDailyLossFraction: 0.3, maxPriceChange: 15 } });
-  assert.equal(result.ok, true);
-});
-
-test('stops only when wallet-wide daily net loss reaches the configured fraction', () => {
-  const timestamp = Date.now();
-  const market = { asset: 'btc', roundId: 'wallet-loss-limit', price: 64550, gridWidth: 100,
-    multiplier: 2, secondsToClose: 90, timestamp };
-  const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
-  const losingWallet = { ...state, dailyPnl: 100, walletDailyPnl: -300, availableBalance: 1000 };
-  assert.equal(evaluateSignal({ market, prices, state: losingWallet,
-    config: { ...config, maxDailyLoss: 0, maxDailyLossFraction: 0.3, maxPriceChange: 15 } }).reason,
-  'daily_loss_limit');
-});
-
 test('requires a closed market and rejects only the configured edge band', () => {
   const timestamp = Date.now();
   const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { updateLossStreakCircuit, walletDailyPnl } from '../src/risk.js';
+import { updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl } from '../src/risk.js';
 
 test('starts a persistent cooldown when the loss streak limit is reached', () => {
   const now = 1_000_000;
@@ -31,4 +31,23 @@ test('computes wallet-wide daily net PnL across BTC and NVDA', () => {
 
 test('returns null when the API has no dated settlements', () => {
   assert.equal(walletDailyPnl([{ status: 'won', amount: 10, payout: 20 }]), null);
+});
+
+test('turns a 30% wallet daily loss into a two-hour cooldown, not a day-long stop', () => {
+  const now = 1_000_000;
+  const state = { day: '2026-07-19', dailyLossBlockedUntil: 0, dailyLossTriggeredDay: '' };
+  const config = { maxDailyLoss: 0, maxDailyLossFraction: 0.3, dailyLossCooldownSeconds: 7200 };
+  const blocked = updateDailyLossCircuit(state, -300, 1000, config, now);
+  assert.deepEqual(blocked, { blocked: true, changed: true, resumesAt: now + 7_200_000 });
+
+  const resumed = updateDailyLossCircuit(state, -350, 1000, config, now + 7_200_001);
+  assert.deepEqual(resumed, { blocked: false, changed: true, resumed: true });
+  assert.deepEqual(updateDailyLossCircuit(state, -400, 1000, config, now + 7_200_002),
+    { blocked: false, changed: false });
+});
+
+test('does not cool down a wallet that remains profitable after an asset loss', () => {
+  const state = { day: '2026-07-19', dailyLossBlockedUntil: 0, dailyLossTriggeredDay: '' };
+  const config = { maxDailyLoss: 0, maxDailyLossFraction: 0.3, dailyLossCooldownSeconds: 7200 };
+  assert.deepEqual(updateDailyLossCircuit(state, 627.822, 1000, config), { blocked: false, changed: false });
 });

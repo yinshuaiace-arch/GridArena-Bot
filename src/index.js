@@ -1,7 +1,9 @@
 import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
 import { evaluateSignal } from './strategy.js';
-import { recordOpened, recordSettlement, updateLossStreakCircuit, walletDailyPnl } from './risk.js';
+import {
+  recordOpened, recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
+} from './risk.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
@@ -37,8 +39,16 @@ async function tick() {
       if (claim.claimed) log('rewards_claimed', claim);
     }
   }
+  const dailyCircuit = updateDailyLossCircuit(
+    state, state.walletDailyPnl ?? state.dailyPnl, state.availableBalance, config
+  );
+  if (dailyCircuit.resumed) log('daily_loss_cooldown_resumed');
+  if (dailyCircuit.blocked) {
+    if (config.mode === 'live' || dailyCircuit.changed) await store.save(state);
+    return log('skip', { reason: 'daily_loss_cooldown', resumesAt: new Date(dailyCircuit.resumesAt).toISOString() });
+  }
   const circuit = updateLossStreakCircuit(state, config);
-  if (config.mode === 'live' || circuit.changed) await store.save(state);
+  if (config.mode === 'live' || circuit.changed || dailyCircuit.changed) await store.save(state);
   if (circuit.resumed) log('loss_streak_resumed');
   if (circuit.blocked) {
     return log('skip', { reason: 'loss_streak_cooldown', resumesAt: new Date(circuit.resumesAt).toISOString() });
