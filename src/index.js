@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
 import { evaluateSignal } from './strategy.js';
-import { recordOpened, recordSettlement } from './risk.js';
+import { recordOpened, recordSettlement, updateLossStreakCircuit } from './risk.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
@@ -30,20 +30,33 @@ async function tick() {
         log('position_settled', { id: local.id, status, payout: match.payout });
       }
     }
-    await store.save(state);
     if (config.autoClaim) {
       const claim = await executor.claimAll(config.asset);
       if (claim.claimed) log('rewards_claimed', claim);
     }
   }
-  const market = await api.currentMarket();
-  market.timestamp ||= Date.now();
-  prices.push({ timestamp: market.timestamp, price: market.price });
+  const circuit = updateLossStreakCircuit(state, config);
+  if (config.mode === 'live' || circuit.changed) await store.save(state);
+  if (circuit.resumed) log('loss_streak_resumed');
+  if (circuit.blocked) {
+    return log('skip', { reason: 'loss_streak_cooldown', resumesAt: new Date(circuit.resumesAt).toISOString() });
+  }
+  const markets = api.currentMarkets ? await api.currentMarkets() : [await api.currentMarket()];
+  for (const market of markets) market.timestamp ||= Date.now();
+  const marketSample = markets[0];
+  prices.push({ timestamp: marketSample.timestamp, price: marketSample.price });
   const oldest = Date.now() - Math.max(config.stabilitySeconds * 2000, 300000);
   while (prices[0]?.timestamp < oldest) prices.shift();
 
-  const decision = evaluateSignal({ market, prices, state, config });
-  if (!decision.ok) return log('skip', { reason: decision.reason, roundId: market.roundId });
+  const evaluated = markets
+    .sort((a, b) => b.multiplier - a.multiplier)
+    .map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));
+  const selected = evaluated.find(item => item.decision.ok);
+  if (!selected) {
+    const best = evaluated[0];
+    return log('skip', { reason: best.decision.reason, roundId: best.market.roundId });
+  }
+  const { decision } = selected;
 
   const result = await executor.open(decision.order);
   recordOpened(state, decision.order, result);

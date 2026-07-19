@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateSignal, priceRange } from '../src/strategy.js';
+import { cellMetrics, evaluateSignal, priceRange } from '../src/strategy.js';
 
 const config = {
   amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
   maxDailyStake: 100, maxDailyLoss: 30, maxConsecutiveLosses: 2,
+  maxOpenPositions: 1,
+  requireMarketClosed: false, minCellEdgeFraction: 0,
+  multiplierEdgePenalty: 0, multiplierVolatilityPenalty: 0, maxSameRangeExposure: 0,
   stabilitySeconds: 60, maxPriceChange: 0.05
 };
 const state = { dailyStake: 0, dailyPnl: 0, consecutiveLosses: 0, remoteOpenPositions: 0, processedRounds: {}, positions: [] };
@@ -12,6 +15,11 @@ const state = { dailyStake: 0, dailyPnl: 0, consecutiveLosses: 0, remoteOpenPosi
 test('maps NVDA price into a half-dollar range', () => {
   assert.deepEqual(priceRange(202.06), { lower: 202, upper: 202.5 });
   assert.deepEqual(priceRange(201.99), { lower: 201.5, upper: 202 });
+});
+
+test('measures distance from the selected cell edge', () => {
+  assert.equal(cellMetrics(202.25, 0.5).edgeFraction, 0.5);
+  assert.ok(Math.abs(cellMetrics(202.05, 0.5).edgeFraction - 0.1) < 1e-9);
 });
 
 test('opens only for stable price in the entry window', () => {
@@ -29,4 +37,46 @@ test('rejects unstable prices and repeated rounds', () => {
   const prices = [{ timestamp: timestamp - 50000, price: 201.9 }, { timestamp, price: 202.06 }];
   assert.equal(evaluateSignal({ market, prices, state, config }).reason, 'price_unstable');
   assert.equal(evaluateSignal({ market, prices, state: { ...state, processedRounds: { r1: 'tx' } }, config }).reason, 'round_already_processed');
+});
+
+test('allows another round below the configured open-position limit', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'nvda', roundId: 'r2', price: 202.06, multiplier: 1.54, secondsToClose: 150, timestamp };
+  const prices = [{ timestamp: timestamp - 50000, price: 202.05 }, { timestamp, price: 202.06 }];
+  const oneOpen = { ...state, remoteOpenPositions: 1 };
+  assert.equal(evaluateSignal({ market, prices, state: oneOpen, config: { ...config, maxOpenPositions: 2 } }).ok, true);
+  assert.equal(evaluateSignal({ market, prices, state: oneOpen, config }).reason, 'open_position_exists');
+});
+
+test('zero daily stake limit allows unlimited cumulative stake', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'nvda', roundId: 'r3', price: 202.06, multiplier: 1.54, secondsToClose: 150, timestamp };
+  const prices = [{ timestamp: timestamp - 50000, price: 202.05 }, { timestamp, price: 202.06 }];
+  const highStake = { ...state, dailyStake: 100000 };
+  assert.equal(evaluateSignal({ market, prices, state: highStake, config: { ...config, maxDailyStake: 0 } }).ok, true);
+  assert.equal(evaluateSignal({ market, prices, state: highStake, config }).reason, 'daily_stake_limit');
+});
+
+test('requires a closed market and rejects only the configured edge band', () => {
+  const timestamp = Date.now();
+  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
+  const market = { asset: 'nvda', roundId: 'r4', price: 202.25, multiplier: 1.2, secondsToClose: 150, timestamp, marketClosed: false };
+  const closedConfig = { ...config, requireMarketClosed: true, minCellEdgeFraction: 0.1 };
+  assert.equal(evaluateSignal({ market, prices, state, config: closedConfig }).reason, 'market_open');
+  assert.equal(evaluateSignal({ market: { ...market, marketClosed: true }, prices, state, config: closedConfig }).ok, true);
+  assert.equal(evaluateSignal({ market: { ...market, marketClosed: true, price: 202.01 }, prices, state, config: closedConfig }).reason, 'price_near_cell_edge');
+});
+
+test('raises minimum multiplier near an edge and caps same-range exposure', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'nvda', roundId: 'r5', price: 202.1, multiplier: 1.16, secondsToClose: 150, timestamp, marketClosed: true, gridWidth: 0.5 };
+  const prices = [{ timestamp: timestamp - 50000, price: 202.1 }, { timestamp, price: 202.1 }];
+  const dynamicConfig = { ...config, minMultiplier: 1.12, multiplierEdgePenalty: 0.08, minCellEdgeFraction: 0.1 };
+  assert.equal(evaluateSignal({ market, prices, state, config: dynamicConfig }).reason, 'multiplier_too_low');
+  const exposedState = { ...state, positions: [
+    { asset: 'nvda', status: 'open', amount: 9.99, range: { lower: 202, upper: 202.5 } },
+    { asset: 'nvda', status: 'open', amount: 9.99, range: { lower: 202, upper: 202.5 } }
+  ] };
+  assert.equal(evaluateSignal({ market: { ...market, multiplier: 2 }, prices, state: exposedState,
+    config: { ...dynamicConfig, maxOpenPositions: 3, maxSameRangeExposure: 19.98 } }).reason, 'same_range_exposure_limit');
 });
