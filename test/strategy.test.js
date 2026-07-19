@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cellMetrics, evaluateSignal, priceRange } from '../src/strategy.js';
+import {
+  calibrateHitProbability, cellMetrics, estimateHitProbability, evaluateSignal, priceRange,
+  selectBestEvaluatedSignal
+} from '../src/strategy.js';
 
 const config = {
   amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
@@ -79,4 +82,93 @@ test('raises minimum multiplier near an edge and caps same-range exposure', () =
   ] };
   assert.equal(evaluateSignal({ market: { ...market, multiplier: 2 }, prices, state: exposedState,
     config: { ...dynamicConfig, maxOpenPositions: 3, maxSameRangeExposure: 19.98 } }).reason, 'same_range_exposure_limit');
+});
+
+test('rejects a quote calculated for a different amount', () => {
+  const timestamp = Date.now();
+  const market = {
+    asset: 'nvda', roundId: 'r6', price: 202.25, multiplier: 2, quotedAmount: 9.99,
+    secondsToClose: 90, timestamp, gridWidth: 0.5
+  };
+  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
+  assert.equal(evaluateSignal({
+    market, prices, state, config: { ...config, amount: 20 }
+  }).reason, 'quote_amount_mismatch');
+});
+
+test('ranks actual odds by probability-adjusted expected return', () => {
+  const timestamp = Date.now();
+  const prices = [
+    { timestamp: timestamp - 10000, price: 202.2 },
+    { timestamp, price: 202.25 }
+  ];
+  const shortMarket = {
+    asset: 'nvda', roundId: 'short', price: 202.25, multiplier: 1.4, quotedAmount: 9.99,
+    secondsToClose: 60, timestamp, gridWidth: 0.5
+  };
+  const longMarket = {
+    ...shortMarket, roundId: 'long', multiplier: 1.8, secondsToClose: 600
+  };
+  const shortProbability = estimateHitProbability({ market: shortMarket, prices });
+  const longProbability = estimateHitProbability({ market: longMarket, prices });
+  assert.ok(shortProbability > longProbability);
+
+  const scoringConfig = {
+    ...config, entryMaxSeconds: 1000, minMultiplier: 1.1,
+    minExpectedReturn: -1, minHitProbability: 0, forecastVolatilityFloorFraction: 0.02,
+    maxPriceChange: 1
+  };
+  const evaluated = [shortMarket, longMarket].map(market => ({
+    market, decision: evaluateSignal({ market, prices, state, config: scoringConfig })
+  }));
+  assert.equal(selectBestEvaluatedSignal(evaluated).market.roundId, 'short');
+});
+
+test('assigns lower probability to an adjacent price cell', () => {
+  const timestamp = Date.now();
+  const prices = [{ timestamp: timestamp - 10000, price: 202.24 }, { timestamp, price: 202.25 }];
+  const current = {
+    price: 202.25, range: { lower: 202, upper: 202.5 }, gridWidth: 0.5, secondsToClose: 60
+  };
+  const adjacent = {
+    ...current, range: { lower: 202.5, upper: 203 }
+  };
+  assert.ok(estimateHitProbability({ market: current, prices })
+    > estimateHitProbability({ market: adjacent, prices }));
+});
+
+test('selects the amount with the highest expected dollar profit', () => {
+  const timestamp = Date.now();
+  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
+  const markets = [
+    { amount: 10, payout: 20 },
+    { amount: 20, payout: 35 },
+    { amount: 100, payout: 110 }
+  ].map(({ amount, payout }) => ({
+    asset: 'nvda', roundId: 'amount-choice', price: 202.25, multiplier: payout / amount,
+    quotedAmount: amount, quotedPayout: payout, secondsToClose: 90, timestamp, gridWidth: 0.5
+  }));
+  const sizingConfig = {
+    ...config, amount: 100, candidateAmounts: [10, 20, 100], minExpectedReturn: -1,
+    maxDailyStake: 0
+  };
+  const evaluated = markets.map(market => ({
+    market, decision: evaluateSignal({ market, prices, state, config: sizingConfig })
+  }));
+  assert.equal(selectBestEvaluatedSignal(evaluated).decision.order.amount, 20);
+});
+
+test('calibrates model probability from settled outcomes with a prior', () => {
+  const calibrationState = {
+    positions: [true, true, true, false].map(hit => ({
+      status: hit ? 'won' : 'lost', hit, rawHitProbability: 0.7
+    }))
+  };
+  const result = calibrateHitProbability({
+    rawProbability: 0.7,
+    state: calibrationState,
+    config: { calibrationPriorStrength: 2, calibrationBinWidth: 0.1 }
+  });
+  assert.equal(result.sampleSize, 4);
+  assert.ok(Math.abs(result.probability - (4.4 / 6)) < 1e-12);
 });

@@ -80,7 +80,7 @@ Use a dedicated Robinhood Testnet-only private key:
 MODE=live MARKET_FILE= PRIVATE_KEY=0x... npm start
 ```
 
-Do not reuse a wallet key that is valid on a network containing real assets. Start with the default `9.99 USDG`, one-open-position limit and daily loss limits unchanged.
+Do not reuse a wallet key that is valid on a network containing real assets. Test new sizing and risk settings in paper mode before enabling live execution.
 
 For unattended macOS operation, make `scripts/run.sh` executable, replace `REPLACE_WITH_PROJECT_PATH` in `deploy/com.gridarena.bot.plist.example`, copy the plist to `~/Library/LaunchAgents/com.gridarena.bot.plist`, and load it with `launchctl`. The process restarts automatically and writes logs under `data/`.
 
@@ -88,9 +88,33 @@ To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-bt
 
 The NVDA launcher applies the leaderboard-derived closed-market profile: it evaluates the current round plus three future five-minute rounds, accepts entries 2-20 minutes before settlement, permits at most two wallet-wide open positions, and stops after three consecutive losses. BTC remains current-round only with a single wallet-wide open position because the high-win-rate leaderboard sample for BTC is too small.
 
-`MAX_DAILY_STAKE_USDG=0` disables the daily stake cap. Both launchers use a `300 USDG` daily loss circuit breaker. NVDA pauses after five consecutive losses and allows three wallet-wide open positions; BTC pauses after four consecutive losses and allows two. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
+`MAX_DAILY_STAKE_USDG=0` disables the daily stake cap. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
 
-The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Open exposure in one NVDA price range is capped at `29.97 USDG`, allowing three `9.99 USDG` rounds when all other checks pass.
+The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility.
+
+## Dynamic position sizing
+
+PM2 live processes size each order from the wallet's currently available USDG balance. The defaults are:
+
+- NVDA: 2% per order, 50-500 USDG, at most four open positions.
+- BTC: 0.5% per order, 50-500 USDG, at most two open positions.
+- 5% of the available balance is always reserved.
+- Same-range exposure is capped at 4% of bankroll for NVDA and 1% for BTC.
+- Daily loss budgets are 15% for NVDA and 5% for BTC, a combined maximum of 20% of bankroll.
+
+Bankroll is calculated as available USDG plus stake currently locked in open positions. Set `TRADE_BALANCE_FRACTION=0` to return to fixed `TRADE_AMOUNT_USDG` sizing. When the percentage calculation is below `MIN_TRADE_AMOUNT_USDG`, the order uses the configured minimum as long as the reserved balance remains protected. If spendable balance is below the minimum, the order is skipped. `risk_snapshot` log entries show the live balance, bankroll, next order size, daily loss limit, and same-range exposure limit.
+
+The live market quote is always calculated with that exact dynamic order amount. The bot rejects a signal if the quoted amount and submitted amount differ. Candidate rounds are ranked by probability-adjusted expected return:
+
+```text
+score = estimated hit probability * actual payout multiplier - 1
+```
+
+Hit probability uses observed price-change variance scaled to the remaining settlement horizon, with a configurable volatility floor. NVDA requires at least 60% estimated hit probability and 10% expected return. BTC uses stricter defaults of 70% hit probability, 15% expected return, a 1.45x payout floor, and excludes the outer 10% of each price cell. These are filters, not guarantees; review live results before increasing risk.
+
+For every eligible balance-sized maximum, the live process quotes five amounts between the 50 USDG minimum and that maximum, capped at 500 USDG. It also evaluates the current price row plus one row above and below across all configured settlement rounds. The submitted candidate maximizes expected dollar profit while remaining inside the existing position, same-range, daily-loss, and balance-reserve limits. Dynamic same-range exposure is floored at the minimum order amount so a valid 50 USDG order is not blocked solely by percentage rounding. A round is still processed at most once.
+
+Settled positions persist the model probability and whether the GridArena position actually hit its cell. Future estimates are calibrated against outcomes in the same probability neighborhood using a Bayesian prior with strength 20, so early samples cannot abruptly override the model. Skip logs include candidate counts and a breakdown of rejection reasons for later tuning.
 
 For 24/7 Windows or Linux VPS operation with both markets, install PM2 and start the included process file:
 
