@@ -11,6 +11,71 @@ export function cellMetrics(price, width) {
   return { range, edgeDistance, edgeFraction, centerScore };
 }
 
+const normalCdf = value => {
+  const sign = value < 0 ? -1 : 1;
+  const x = Math.abs(value) / Math.sqrt(2);
+  const t = 1 / (1 + 0.3275911 * x);
+  const erf = sign * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+    - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x));
+  return 0.5 * (1 + erf);
+};
+
+const minimumPositive = (...values) => {
+  const enabled = values.filter(value => Number.isFinite(value) && value > 0);
+  return enabled.length ? Math.min(...enabled) : Infinity;
+};
+
+export function classifyRegime(prices, market, config) {
+  const samples = [...prices].sort((a, b) => a.timestamp - b.timestamp);
+  const changes = samples.slice(1).map((sample, index) => sample.price - samples[index].price);
+  const duration = Math.max(1, (samples.at(-1).timestamp - samples[0].timestamp) / 1000);
+  const averageStepSeconds = duration / Math.max(1, changes.length);
+  const meanChange = changes.reduce((sum, value) => sum + value, 0) / Math.max(1, changes.length);
+  const variance = changes.reduce((sum, value) => sum + (value - meanChange) ** 2, 0)
+    / Math.max(1, changes.length - 1);
+  const spread = Math.max(...samples.map(sample => sample.price)) - Math.min(...samples.map(sample => sample.price));
+  const path = changes.reduce((sum, value) => sum + Math.abs(value), 0);
+  const netMove = samples.at(-1).price - samples[0].price;
+  const trendEfficiency = path > 0 ? Math.abs(netMove) / path : 0;
+  const driftPerSecond = netMove / duration;
+  const sigmaPerSecond = Math.sqrt(Math.max(0, variance) / averageStepSeconds);
+  const gridWidth = market.gridWidth || 0.5;
+  const forecastMoveFraction = Math.abs(driftPerSecond * market.secondsToClose) / gridWidth;
+  const volatilityRatio = config.maxPriceChange > 0 ? spread / config.maxPriceChange : 0;
+  const volatile = volatilityRatio > config.maxRegimeVolatilityRatio;
+  const trending = trendEfficiency > config.maxTrendEfficiency
+    && forecastMoveFraction > config.maxForecastMoveFraction;
+  return {
+    type: volatile ? 'volatile' : trending ? 'trending' : spread < config.maxPriceChange * 0.35 ? 'quiet' : 'range',
+    spread, volatilityRatio, trendEfficiency, driftPerSecond, sigmaPerSecond, forecastMoveFraction
+  };
+}
+
+export function estimateCellProbability({ market, metrics, regime, config }) {
+  const horizon = Math.max(1, market.secondsToClose);
+  const width = market.gridWidth || 0.5;
+  const forecastPrice = market.price + regime.driftPerSecond * horizon * 0.5;
+  const terminalSigma = Math.max(regime.sigmaPerSecond * Math.sqrt(horizon), width * 0.02);
+  const raw = normalCdf((metrics.range.upper - forecastPrice) / terminalSigma)
+    - normalCdf((metrics.range.lower - forecastPrice) / terminalSigma);
+  return Math.max(0.01, Math.min(config.probabilityCeiling, raw));
+}
+
+export function quoteMultiplier(market, amount) {
+  if (!market.quote || !Number.isFinite(amount) || amount <= 0) return market.multiplier;
+  const feeAdjusted = amount * 0.999;
+  const newWeight = feeAdjusted * market.quote.curve;
+  const payout = market.quote.cellWeight + newWeight > 0
+    ? (market.quote.columnAmount + feeAdjusted) * newWeight / (market.quote.cellWeight + newWeight)
+    : 0;
+  return payout / amount;
+}
+
+export function fullKellyFraction(probability, multiplier) {
+  if (multiplier <= 1) return 0;
+  return Math.max(0, (probability * multiplier - 1) / (multiplier - 1));
+}
+
 export function evaluateSignal({ market, prices, state, config }) {
   if (!market?.roundId || !Number.isFinite(market.price)) return { ok: false, reason: 'invalid_market' };
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
@@ -22,18 +87,11 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (openPositions >= config.maxOpenPositions) {
     return { ok: false, reason: 'open_position_exists' };
   }
-  if (config.maxDailyStake > 0 && state.dailyStake + config.amount > config.maxDailyStake) {
-    return { ok: false, reason: 'daily_stake_limit' };
-  }
-  if (state.dailyPnl <= -config.maxDailyLoss) return { ok: false, reason: 'daily_loss_limit' };
   if (state.consecutiveLosses >= config.maxConsecutiveLosses) return { ok: false, reason: 'loss_streak_limit' };
   const sameRangeExposure = state.positions
     .filter(position => position.status === 'open' && position.asset === market.asset
       && position.range?.lower === metrics.range.lower && position.range?.upper === metrics.range.upper)
     .reduce((sum, position) => sum + Number(position.amount || 0), 0);
-  if (config.maxSameRangeExposure > 0 && sameRangeExposure + config.amount > config.maxSameRangeExposure + 1e-9) {
-    return { ok: false, reason: 'same_range_exposure_limit' };
-  }
   if (market.secondsToClose < config.entryMinSeconds || market.secondsToClose > config.entryMaxSeconds) {
     return { ok: false, reason: 'outside_entry_window' };
   }
@@ -42,11 +100,52 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (recent.length < config.minStabilitySamples) return { ok: false, reason: 'insufficient_price_history' };
   const spread = Math.max(...recent.map(x => x.price)) - Math.min(...recent.map(x => x.price));
   if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
+  const bankroll = Number(state.availableBalance || config.paperBankroll || config.amount);
+  const dailyLossLimit = minimumPositive(config.maxDailyLoss, bankroll * config.maxDailyLossFraction);
+  if (state.dailyPnl <= -dailyLossLimit) return { ok: false, reason: 'daily_loss_limit' };
+
+  const regime = classifyRegime(recent, market, config);
+  if (regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
+  const cellCenter = (metrics.range.lower + metrics.range.upper) / 2;
+  const trendingAway = regime.type === 'trending'
+    && Math.sign(regime.driftPerSecond) === Math.sign(market.price - cellCenter);
+  if (trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
+
   const volatilityRatio = config.maxPriceChange > 0 ? Math.min(1, spread / config.maxPriceChange) : 0;
   const requiredMultiplier = config.minMultiplier
     + (1 - metrics.centerScore) * config.multiplierEdgePenalty
     + volatilityRatio * config.multiplierVolatilityPenalty;
-  if (market.multiplier < requiredMultiplier) return { ok: false, reason: 'multiplier_too_low' };
+  const probability = estimateCellProbability({ market, metrics, regime, config });
+  let amount = config.amount;
+  let multiplier = quoteMultiplier(market, amount);
+  if (config.dynamicPositionSizing) {
+    const dailyStakeLimit = minimumPositive(config.maxDailyStake, bankroll * config.maxDailyStakeFraction);
+    const rangeLimit = minimumPositive(config.maxSameRangeExposure,
+      bankroll * config.maxSameRangeExposureFraction);
+    const riskCapacity = Math.max(0, Math.min(
+      bankroll,
+      dailyStakeLimit - state.dailyStake,
+      rangeLimit - sameRangeExposure
+    ));
+    for (let iteration = 0; iteration < 2; iteration += 1) {
+      const scaledKelly = Math.min(config.maxBankrollFraction,
+        fullKellyFraction(probability, multiplier) * config.kellyScale);
+      amount = Math.min(bankroll * scaledKelly, riskCapacity);
+      multiplier = quoteMultiplier(market, amount);
+    }
+    amount = Number(Math.floor(amount * 1e6) / 1e6);
+    if (amount + 1e-9 < config.minTradeAmount) return { ok: false, reason: 'kelly_below_minimum' };
+  } else {
+    if (config.maxDailyStake > 0 && state.dailyStake + amount > config.maxDailyStake) {
+      return { ok: false, reason: 'daily_stake_limit' };
+    }
+    if (config.maxSameRangeExposure > 0 && sameRangeExposure + amount > config.maxSameRangeExposure + 1e-9) {
+      return { ok: false, reason: 'same_range_exposure_limit' };
+    }
+  }
+  if (multiplier < requiredMultiplier) return { ok: false, reason: 'multiplier_too_low' };
+  const expectedEdge = probability * multiplier - 1;
+  if (expectedEdge < config.minExpectedEdge) return { ok: false, reason: 'expected_edge_too_low' };
 
   return {
     ok: true,
@@ -56,9 +155,13 @@ export function evaluateSignal({ market, prices, state, config }) {
       timebucket: market.timebucket,
       rowIndex: market.rowIndex,
       range: metrics.range,
-      amount: config.amount,
-      quotedMultiplier: market.multiplier,
+      amount,
+      quotedMultiplier: Number(multiplier.toFixed(6)),
       requiredMultiplier: Number(requiredMultiplier.toFixed(6)),
+      survivalProbability: Number(probability.toFixed(6)),
+      expectedEdge: Number(expectedEdge.toFixed(6)),
+      kellyFraction: Number((amount / bankroll).toFixed(6)),
+      regime: regime.type,
       cellEdgeFraction: Number(metrics.edgeFraction.toFixed(6)),
       expiresAt: market.closeTimestamp
     }

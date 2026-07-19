@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cellMetrics, evaluateSignal, priceRange } from '../src/strategy.js';
+import {
+  cellMetrics, classifyRegime, evaluateSignal, fullKellyFraction, priceRange, quoteMultiplier
+} from '../src/strategy.js';
 
 const config = {
   amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
+  dynamicPositionSizing: false, paperBankroll: 1000, minTradeAmount: 9.99,
+  kellyScale: 0.25, maxBankrollFraction: 0.15, minExpectedEdge: 0, probabilityCeiling: 0.88,
   maxDailyStake: 100, maxDailyLoss: 30, maxConsecutiveLosses: 2,
+  maxDailyStakeFraction: 0, maxDailyLossFraction: 0,
   maxOpenPositions: 1,
   requireMarketClosed: false, minCellEdgeFraction: 0,
-  multiplierEdgePenalty: 0, multiplierVolatilityPenalty: 0, maxSameRangeExposure: 0,
-  stabilitySeconds: 60, minStabilitySamples: 2, maxPriceChange: 0.05
+  multiplierEdgePenalty: 0, multiplierVolatilityPenalty: 0,
+  maxSameRangeExposure: 0, maxSameRangeExposureFraction: 0,
+  stabilitySeconds: 60, minStabilitySamples: 2, maxPriceChange: 0.05,
+  maxRegimeVolatilityRatio: 1, maxTrendEfficiency: 1, maxForecastMoveFraction: 1
 };
 const state = { dailyStake: 0, dailyPnl: 0, consecutiveLosses: 0, remoteOpenPositions: 0, processedRounds: {}, positions: [] };
 
@@ -53,6 +60,81 @@ test('waits for the configured number of stability samples', () => {
   assert.equal(evaluateSignal({ market, prices, state, config: btcConfig }).reason, 'insufficient_price_history');
   assert.equal(evaluateSignal({ market, prices: [{ timestamp: timestamp - 40000, price: 64550 }, ...prices],
     state, config: btcConfig }).ok, true);
+});
+
+test('sizes a high-edge trade with quarter Kelly and bankroll risk budgets', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-kelly', price: 64550, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const prices = Array.from({ length: 5 }, (_, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price: 64550
+  }));
+  const aggressiveConfig = {
+    ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
+    minExpectedEdge: 0.05, minMultiplier: 1.2, maxDailyStake: 0, maxDailyStakeFraction: 1,
+    maxDailyLoss: 0, maxDailyLossFraction: 0.1, maxSameRangeExposure: 0,
+    maxSameRangeExposureFraction: 0.2, maxRegimeVolatilityRatio: 0.9,
+    maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3
+  };
+  const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 }, config: aggressiveConfig });
+  assert.equal(result.ok, true);
+  assert.equal(result.order.amount, 150);
+  assert.equal(result.order.survivalProbability, 0.88);
+  assert.equal(result.order.expectedEdge, 0.76);
+});
+
+test('rejects low expected value even when the minimum multiplier passes', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-low-ev', price: 64550, gridWidth: 100, multiplier: 1.1,
+    secondsToClose: 90, timestamp };
+  const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
+  const evConfig = { ...config, minMultiplier: 1, minExpectedEdge: 0.05, maxPriceChange: 15 };
+  assert.equal(evaluateSignal({ market, prices, state, config: evConfig }).reason, 'expected_edge_too_low');
+});
+
+test('filters a strong BTC trend moving away from the current cell center', () => {
+  const timestamp = Date.now();
+  const prices = [64560, 64565, 64570, 64575, 64580].map((price, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price
+  }));
+  const market = { asset: 'btc', roundId: 'btc-trend', price: 64580, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const regimeConfig = { ...config, minStabilitySamples: 5, maxPriceChange: 100,
+    maxRegimeVolatilityRatio: 0.9, maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3 };
+  assert.equal(classifyRegime(prices, market, regimeConfig).type, 'trending');
+  assert.equal(evaluateSignal({ market, prices, state, config: regimeConfig }).reason, 'trending_away_from_cell');
+});
+
+test('uses the standard Kelly formula before applying the quarter-Kelly scale', () => {
+  assert.ok(Math.abs(fullKellyFraction(0.7, 1.6) - 0.2) < 1e-9);
+  assert.equal(fullKellyFraction(0.5, 1.5), 0);
+});
+
+test('re-quotes larger Kelly positions against grid liquidity', () => {
+  const market = { multiplier: 2, quote: { cellWeight: 100, columnAmount: 200, curve: 1 } };
+  assert.ok(quoteMultiplier(market, 150) < quoteMultiplier(market, 9.99));
+});
+
+test('clips Kelly sizing to the remaining same-range risk budget', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-range-budget', price: 64550, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const prices = Array.from({ length: 5 }, (_, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price: 64550
+  }));
+  const budgetConfig = {
+    ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
+    minExpectedEdge: 0.05, minMultiplier: 1.2, maxOpenPositions: 2,
+    maxDailyStake: 0, maxDailyStakeFraction: 1, maxDailyLoss: 0, maxDailyLossFraction: 0.1,
+    maxSameRangeExposure: 0, maxSameRangeExposureFraction: 0.2,
+    maxRegimeVolatilityRatio: 0.9, maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3
+  };
+  const exposedState = { ...state, availableBalance: 1000, positions: [
+    { asset: 'btc', status: 'open', amount: 150, range: { lower: 64500, upper: 64600 } }
+  ] };
+  const result = evaluateSignal({ market, prices, state: exposedState, config: budgetConfig });
+  assert.equal(result.ok, true);
+  assert.equal(result.order.amount, 50);
 });
 
 test('allows another round below the configured open-position limit', () => {

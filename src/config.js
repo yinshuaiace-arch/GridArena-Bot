@@ -18,16 +18,26 @@ export function loadConfig(env = process.env) {
     usdgContract: env.USDG_CONTRACT || '0x915Ef7c9F9f80a69e3BE47A38EE0Bb47607103ec',
     asset: (env.ASSET || 'nvda').toLowerCase(),
     amount: number(env, 'TRADE_AMOUNT_USDG', 9.99),
+    dynamicPositionSizing: env.DYNAMIC_POSITION_SIZING === 'true',
+    paperBankroll: number(env, 'PAPER_BANKROLL_USDG', 1000),
+    minTradeAmount: number(env, 'MIN_TRADE_AMOUNT_USDG', 9.99),
+    kellyScale: number(env, 'KELLY_SCALE', 0.25),
+    maxBankrollFraction: number(env, 'MAX_BANKROLL_FRACTION', 0.15),
+    minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
+    probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
     requireMarketClosed: env.REQUIRE_MARKET_CLOSED === 'true',
     minCellEdgeFraction: number(env, 'MIN_CELL_EDGE_FRACTION', 0),
     multiplierEdgePenalty: number(env, 'MULTIPLIER_EDGE_PENALTY', 0),
     multiplierVolatilityPenalty: number(env, 'MULTIPLIER_VOLATILITY_PENALTY', 0),
     maxSameRangeExposure: number(env, 'MAX_SAME_RANGE_EXPOSURE_USDG', 0),
+    maxSameRangeExposureFraction: number(env, 'MAX_SAME_RANGE_EXPOSURE_FRACTION', 0),
     entryMinSeconds: number(env, 'ENTRY_MIN_SECONDS', 45),
     entryMaxSeconds: number(env, 'ENTRY_MAX_SECONDS', 180),
     maxDailyStake: number(env, 'MAX_DAILY_STAKE_USDG', 100),
+    maxDailyStakeFraction: number(env, 'MAX_DAILY_STAKE_FRACTION', 0),
     maxDailyLoss: number(env, 'MAX_DAILY_LOSS_USDG', 30),
+    maxDailyLossFraction: number(env, 'MAX_DAILY_LOSS_FRACTION', 0),
     maxConsecutiveLosses: number(env, 'MAX_CONSECUTIVE_LOSSES', 2),
     lossStreakCooldownSeconds: number(env, 'LOSS_STREAK_COOLDOWN_SECONDS', 7200),
     maxOpenPositions: number(env, 'MAX_OPEN_POSITIONS', 1),
@@ -36,6 +46,9 @@ export function loadConfig(env = process.env) {
     stabilitySeconds: number(env, 'PRICE_STABILITY_SECONDS', 60),
     minStabilitySamples: number(env, 'MIN_STABILITY_SAMPLES', 2),
     maxPriceChange: number(env, 'MAX_PRICE_CHANGE', 0.05),
+    maxRegimeVolatilityRatio: number(env, 'MAX_REGIME_VOLATILITY_RATIO', 0.9),
+    maxTrendEfficiency: number(env, 'MAX_TREND_EFFICIENCY', 0.85),
+    maxForecastMoveFraction: number(env, 'MAX_FORECAST_MOVE_FRACTION', 0.3),
     stateFile: env.STATE_FILE || './data/state.json',
     marketFile: env.MARKET_FILE || '',
     runOnce: env.RUN_ONCE === 'true',
@@ -48,6 +61,17 @@ export function loadConfig(env = process.env) {
   if (config.amount <= 0) {
     throw new Error('TRADE_AMOUNT_USDG must be positive');
   }
+  if (config.minTradeAmount <= 0 || config.paperBankroll <= 0) {
+    throw new Error('MIN_TRADE_AMOUNT_USDG and PAPER_BANKROLL_USDG must be positive');
+  }
+  for (const [name, value] of [
+    ['KELLY_SCALE', config.kellyScale],
+    ['MAX_BANKROLL_FRACTION', config.maxBankrollFraction],
+    ['PROBABILITY_CEILING', config.probabilityCeiling]
+  ]) {
+    if (value <= 0 || value > 1) throw new Error(`${name} must be greater than 0 and at most 1`);
+  }
+  if (config.minExpectedEdge < 0) throw new Error('MIN_EXPECTED_EDGE must not be negative');
   if (config.minCellEdgeFraction < 0 || config.minCellEdgeFraction >= 0.5) {
     throw new Error('MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');
   }
@@ -56,6 +80,16 @@ export function loadConfig(env = process.env) {
   }
   if (config.maxSameRangeExposure < 0) {
     throw new Error('MAX_SAME_RANGE_EXPOSURE_USDG must not be negative');
+  }
+  for (const [name, value] of [
+    ['MAX_DAILY_STAKE_FRACTION', config.maxDailyStakeFraction],
+    ['MAX_DAILY_LOSS_FRACTION', config.maxDailyLossFraction],
+    ['MAX_SAME_RANGE_EXPOSURE_FRACTION', config.maxSameRangeExposureFraction],
+    ['MAX_REGIME_VOLATILITY_RATIO', config.maxRegimeVolatilityRatio],
+    ['MAX_TREND_EFFICIENCY', config.maxTrendEfficiency],
+    ['MAX_FORECAST_MOVE_FRACTION', config.maxForecastMoveFraction]
+  ]) {
+    if (value < 0 || value > 1) throw new Error(`${name} must be from 0 to 1`);
   }
   if (!Number.isInteger(config.maxOpenPositions) || config.maxOpenPositions < 1) {
     throw new Error('MAX_OPEN_POSITIONS must be a positive integer');

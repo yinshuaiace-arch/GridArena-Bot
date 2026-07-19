@@ -10,7 +10,7 @@ const config = loadConfig();
 const store = new StateStore(config.stateFile);
 const api = config.marketFile ? new FileMarket(config.marketFile) : new LiveMarket(config);
 const executor = config.mode === 'paper'
-  ? new PaperExecutor()
+  ? new PaperExecutor(config)
   : new (await import('./adapters/viem-executor.js')).ViemExecutor(config);
 const prices = [];
 let stopping = false;
@@ -19,6 +19,7 @@ const log = (event, data = {}) => console.log(JSON.stringify({ time: new Date().
 
 async function tick() {
   const state = await store.load();
+  state.availableBalance = await executor.availableBalance();
   if (config.mode === 'live') {
     const remote = await executor.positions();
     state.remoteOpenPositions = remote.filter(item => String(item.status).toLowerCase() === 'open').length;
@@ -48,12 +49,12 @@ async function tick() {
   const oldest = Date.now() - Math.max(config.stabilitySeconds * 2000, 300000);
   while (prices[0]?.timestamp < oldest) prices.shift();
 
-  const evaluated = markets
-    .sort((a, b) => b.multiplier - a.multiplier)
-    .map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));
-  const selected = evaluated.find(item => item.decision.ok);
+  const evaluated = markets.map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));
+  const selected = evaluated
+    .filter(item => item.decision.ok)
+    .sort((a, b) => b.decision.order.expectedEdge - a.decision.order.expectedEdge)[0];
   if (!selected) {
-    const best = evaluated[0];
+    const best = evaluated.sort((a, b) => b.market.multiplier - a.market.multiplier)[0];
     return log('skip', { reason: best.decision.reason, roundId: best.market.roundId });
   }
   const { decision } = selected;

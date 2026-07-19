@@ -167,6 +167,7 @@ export class LiveMarket {
         rowIndex,
         price,
         multiplier: payout / this.config.amount,
+        quote: { cellWeight: snapshot.cellWeight, columnAmount: snapshot.columnAmount, curve },
         secondsToClose: Math.max(0, (closeTimestamp - now) / 1000),
         timestamp: Math.min(now, timestamp || now),
         closeTimestamp,
