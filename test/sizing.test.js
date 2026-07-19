@@ -4,10 +4,13 @@ import { candidateTradeAmounts, dynamicRiskConfig } from '../src/sizing.js';
 
 const config = {
   amount: 9.99,
-  tradeBalanceFraction: 0.01,
-  minTradeAmount: 50,
-  maxTradeAmount: 500,
+  tradeBalanceFraction: 0,
+  minTradeBalanceFraction: 0.03,
+  maxTradeBalanceFraction: 0.30,
+  minTradeAmount: 1,
+  maxTradeAmount: 0,
   balanceReserveFraction: 0.05,
+  candidateAmountSteps: 5,
   maxDailyLoss: 300,
   maxDailyLossFraction: 0.15,
   maxSameRangeExposure: 29.97,
@@ -16,24 +19,20 @@ const config = {
 
 test('sizes a trade and risk limits from current capital', () => {
   const result = dynamicRiskConfig(config, { availableBalance: 1_000, bankroll: 1_100 });
-  assert.equal(result.amount, 50);
+  assert.equal(result.amount, 330);
+  assert.deepEqual(result.candidateAmounts, [33, 107.25, 181.5, 255.75, 330]);
   assert.equal(result.maxDailyLoss, 165);
-  assert.equal(result.maxSameRangeExposure, 50);
+  assert.equal(result.maxSameRangeExposure, 44);
 });
 
-test('applies the trade cap and preserves a balance reserve', () => {
-  assert.equal(dynamicRiskConfig(config, { availableBalance: 100_000, bankroll: 100_000 }).amount, 500);
-  const aggressive = { ...config, tradeBalanceFraction: 1, maxTradeAmount: 0 };
-  assert.equal(dynamicRiskConfig(aggressive, { availableBalance: 100, bankroll: 100 }).amount, 95);
-});
-
-test('uses the minimum when the percentage amount is too small', () => {
-  const result = dynamicRiskConfig(config, { availableBalance: 100, bankroll: 100 });
-  assert.equal(result.amount, 50);
+test('uses the available balance reserve as a hard ceiling', () => {
+  const result = dynamicRiskConfig(config, { availableBalance: 100, bankroll: 1_000 });
+  assert.equal(result.amount, 95);
+  assert.deepEqual(result.candidateAmounts, [30, 46.25, 62.5, 78.75, 95]);
 });
 
 test('skips trading when spendable balance is below the minimum', () => {
-  const result = dynamicRiskConfig(config, { availableBalance: 50, bankroll: 50 });
+  const result = dynamicRiskConfig(config, { availableBalance: 20, bankroll: 1_000 });
   assert.equal(result.amount, 0);
 });
 
@@ -41,6 +40,9 @@ test('keeps fixed risk settings when dynamic fractions are disabled', () => {
   const fixed = {
     ...config,
     tradeBalanceFraction: 0,
+    minTradeBalanceFraction: 0,
+    maxTradeBalanceFraction: 0,
+    minTradeAmount: 1,
     maxDailyLossFraction: 0,
     maxSameRangeExposureFraction: 0
   };

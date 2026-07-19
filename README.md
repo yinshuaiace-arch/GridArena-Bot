@@ -96,13 +96,13 @@ The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular s
 
 PM2 live processes size each order from the wallet's currently available USDG balance. The defaults are:
 
-- NVDA: 2% per order, 50-500 USDG, at most four open positions.
-- BTC: 0.5% per order, 50-500 USDG, at most two open positions.
+- Both assets evaluate five order amounts from 3% to 30% of bankroll.
+- The 30% value is a candidate ceiling, not an instruction to always select the largest order.
 - 5% of the available balance is always reserved.
-- Same-range exposure is capped at 4% of bankroll for NVDA and 1% for BTC.
+- Same-range exposure is capped at 30% of bankroll, so the configured candidate ceiling remains reachable.
 - Daily loss budgets are 15% for NVDA and 5% for BTC, a combined maximum of 20% of bankroll.
 
-Bankroll is calculated as available USDG plus stake currently locked in open positions. Set `TRADE_BALANCE_FRACTION=0` to return to fixed `TRADE_AMOUNT_USDG` sizing. When the percentage calculation is below `MIN_TRADE_AMOUNT_USDG`, the order uses the configured minimum as long as the reserved balance remains protected. If spendable balance is below the minimum, the order is skipped. `risk_snapshot` log entries show the live balance, bankroll, next order size, daily loss limit, and same-range exposure limit.
+Bankroll is calculated as available USDG plus stake currently locked in open positions. The live candidate floor is `MIN_TRADE_BALANCE_FRACTION=0.03` and the ceiling is `MAX_TRADE_BALANCE_FRACTION=0.30`. Available balance after the 5% reserve can further lower the candidate ceiling; if it cannot fund the 3% bankroll floor, the order is skipped. Set both fraction values to `0` to return to the legacy fixed or single-percentage sizing settings. `risk_snapshot` log entries show the live balance, bankroll, candidate amounts, daily loss limit, and same-range exposure limit.
 
 The live market quote is always calculated with that exact dynamic order amount. The bot rejects a signal if the quoted amount and submitted amount differ. Candidate rounds are ranked by probability-adjusted expected return:
 
@@ -112,7 +112,7 @@ score = estimated hit probability * actual payout multiplier - 1
 
 Hit probability uses observed price-change variance scaled to the remaining settlement horizon, with a configurable volatility floor. NVDA requires at least 60% estimated hit probability and 10% expected return. BTC uses stricter defaults of 70% hit probability, 15% expected return, a 1.45x payout floor, and excludes the outer 10% of each price cell. These are filters, not guarantees; review live results before increasing risk.
 
-For every eligible balance-sized maximum, the live process quotes five amounts between the 50 USDG minimum and that maximum, capped at 500 USDG. It also evaluates the current price row plus one row above and below across all configured settlement rounds. The submitted candidate maximizes expected dollar profit while remaining inside the existing position, same-range, daily-loss, and balance-reserve limits. Dynamic same-range exposure is floored at the minimum order amount so a valid 50 USDG order is not blocked solely by percentage rounding. A round is still processed at most once.
+For every eligible bankroll, the live process quotes five amounts between the 3% floor and 30% ceiling. It also evaluates the current price row plus one row above and below across all configured settlement rounds. The submitted candidate maximizes expected dollar profit while remaining inside the existing position, same-range, daily-loss, and balance-reserve limits. Dynamic same-range exposure is floored at the 3% candidate minimum so a valid minimum order is not blocked solely by percentage rounding. A round is still processed at most once.
 
 Settled positions persist the model probability and whether the GridArena position actually hit its cell. Future estimates are calibrated against outcomes in the same probability neighborhood using a Bayesian prior with strength 20, so early samples cannot abruptly override the model. Skip logs include candidate counts and a breakdown of rejection reasons for later tuning.
 

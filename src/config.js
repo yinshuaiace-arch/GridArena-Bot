@@ -19,6 +19,8 @@ export function loadConfig(env = process.env) {
     asset: (env.ASSET || 'nvda').toLowerCase(),
     amount: number(env, 'TRADE_AMOUNT_USDG', 9.99),
     tradeBalanceFraction: number(env, 'TRADE_BALANCE_FRACTION', 0),
+    minTradeBalanceFraction: number(env, 'MIN_TRADE_BALANCE_FRACTION', 0),
+    maxTradeBalanceFraction: number(env, 'MAX_TRADE_BALANCE_FRACTION', 0),
     minTradeAmount: number(env, 'MIN_TRADE_AMOUNT_USDG', 1),
     maxTradeAmount: number(env, 'MAX_TRADE_AMOUNT_USDG', 0),
     balanceReserveFraction: number(env, 'BALANCE_RESERVE_FRACTION', 0.05),
@@ -83,11 +85,17 @@ export function loadConfig(env = process.env) {
   }
   for (const [name, value] of [
     ['TRADE_BALANCE_FRACTION', config.tradeBalanceFraction],
+    ['MIN_TRADE_BALANCE_FRACTION', config.minTradeBalanceFraction],
+    ['MAX_TRADE_BALANCE_FRACTION', config.maxTradeBalanceFraction],
     ['BALANCE_RESERVE_FRACTION', config.balanceReserveFraction],
     ['MAX_SAME_RANGE_EXPOSURE_FRACTION', config.maxSameRangeExposureFraction],
     ['MAX_DAILY_LOSS_FRACTION', config.maxDailyLossFraction]
   ]) {
     if (value < 0 || value > 1) throw new Error(`${name} must be between 0 and 1`);
+  }
+  if (config.maxTradeBalanceFraction > 0
+    && config.minTradeBalanceFraction > config.maxTradeBalanceFraction) {
+    throw new Error('MIN_TRADE_BALANCE_FRACTION must not exceed MAX_TRADE_BALANCE_FRACTION');
   }
   if (config.minTradeAmount < 0 || config.maxTradeAmount < 0) {
     throw new Error('Trade amount limits must not be negative');
