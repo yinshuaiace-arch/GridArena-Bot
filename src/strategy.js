@@ -13,6 +13,7 @@ export function cellMetrics(price, width) {
 
 export function evaluateSignal({ market, prices, state, config }) {
   if (!market?.roundId || !Number.isFinite(market.price)) return { ok: false, reason: 'invalid_market' };
+  if (config.amount > config.maxSingleTrade + 1e-9) return { ok: false, reason: 'single_trade_limit' };
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
   const metrics = cellMetrics(market.price, market.gridWidth || 0.5);
@@ -39,7 +40,7 @@ export function evaluateSignal({ market, prices, state, config }) {
   }
   const cutoff = market.timestamp - config.stabilitySeconds * 1000;
   const recent = prices.filter(sample => sample.timestamp >= cutoff);
-  if (recent.length < 2) return { ok: false, reason: 'insufficient_price_history' };
+  if (recent.length < config.minStabilitySamples) return { ok: false, reason: 'insufficient_price_history' };
   const spread = Math.max(...recent.map(x => x.price)) - Math.min(...recent.map(x => x.price));
   if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
   const volatilityRatio = config.maxPriceChange > 0 ? Math.min(1, spread / config.maxPriceChange) : 0;

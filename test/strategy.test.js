@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { cellMetrics, evaluateSignal, priceRange } from '../src/strategy.js';
 
 const config = {
-  amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
+  amount: 9.99, maxSingleTrade: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
   maxDailyStake: 100, maxDailyLoss: 30, maxConsecutiveLosses: 2,
   maxOpenPositions: 1,
   requireMarketClosed: false, minCellEdgeFraction: 0,
   multiplierEdgePenalty: 0, multiplierVolatilityPenalty: 0, maxSameRangeExposure: 0,
-  stabilitySeconds: 60, maxPriceChange: 0.05
+  stabilitySeconds: 60, minStabilitySamples: 2, maxPriceChange: 0.05
 };
 const state = { dailyStake: 0, dailyPnl: 0, consecutiveLosses: 0, remoteOpenPositions: 0, processedRounds: {}, positions: [] };
 
@@ -39,6 +39,22 @@ test('rejects unstable prices and repeated rounds', () => {
   assert.equal(evaluateSignal({ market, prices, state: { ...state, processedRounds: { r1: 'tx' } }, config }).reason, 'round_already_processed');
 });
 
+test('waits for the configured number of stability samples', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-samples', price: 64550, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const prices = [
+    { timestamp: timestamp - 30000, price: 64548 },
+    { timestamp: timestamp - 20000, price: 64550 },
+    { timestamp: timestamp - 10000, price: 64549 },
+    { timestamp, price: 64550 }
+  ];
+  const btcConfig = { ...config, minStabilitySamples: 5, maxPriceChange: 15 };
+  assert.equal(evaluateSignal({ market, prices, state, config: btcConfig }).reason, 'insufficient_price_history');
+  assert.equal(evaluateSignal({ market, prices: [{ timestamp: timestamp - 40000, price: 64550 }, ...prices],
+    state, config: btcConfig }).ok, true);
+});
+
 test('allows another round below the configured open-position limit', () => {
   const timestamp = Date.now();
   const market = { asset: 'nvda', roundId: 'r2', price: 202.06, multiplier: 1.54, secondsToClose: 150, timestamp };
@@ -55,6 +71,15 @@ test('zero daily stake limit allows unlimited cumulative stake', () => {
   const highStake = { ...state, dailyStake: 100000 };
   assert.equal(evaluateSignal({ market, prices, state: highStake, config: { ...config, maxDailyStake: 0 } }).ok, true);
   assert.equal(evaluateSignal({ market, prices, state: highStake, config }).reason, 'daily_stake_limit');
+});
+
+test('rejects an order above the absolute single-trade cap', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-risk', price: 64550, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
+  const unsafeConfig = { ...config, amount: 340.068, maxSingleTrade: 9.99, maxPriceChange: 15 };
+  assert.equal(evaluateSignal({ market, prices, state, config: unsafeConfig }).reason, 'single_trade_limit');
 });
 
 test('requires a closed market and rejects only the configured edge band', () => {

@@ -84,13 +84,13 @@ Do not reuse a wallet key that is valid on a network containing real assets. Sta
 
 For unattended macOS operation, make `scripts/run.sh` executable, replace `REPLACE_WITH_PROJECT_PATH` in `deploy/com.gridarena.bot.plist.example`, copy the plist to `~/Library/LaunchAgents/com.gridarena.bot.plist`, and load it with `launchctl`. The process restarts automatically and writes logs under `data/`.
 
-To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-btc.sh`. It reuses the wallet and common settings in `.env`, selects the BTC Arena contract, stores state in `data/state-btc.json`, and defaults BTC's one-minute stability threshold to $20. Override that threshold with `BTC_MAX_PRICE_CHANGE` if needed.
+To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-btc.sh`. It reuses the wallet and common settings in `.env`, selects the BTC Arena contract, and stores state in `data/state-btc.json`. The BTC profile uses a volatility-contraction filter: five samples must remain within a $15 one-minute range, the price must stay outside the outer 15% of its cell, and the multiplier must be at least `1.60x` before dynamic edge and volatility penalties.
 
-The NVDA launcher applies the leaderboard-derived closed-market profile: it evaluates the current round plus three future five-minute rounds, accepts entries 2-20 minutes before settlement, permits at most two wallet-wide open positions, and stops after three consecutive losses. BTC remains current-round only with a single wallet-wide open position because the high-win-rate leaderboard sample for BTC is too small.
+The NVDA launcher applies the leaderboard-derived closed-market profile: it evaluates the current round plus three future five-minute rounds, accepts entries 2-20 minutes before settlement, permits at most two wallet-wide open positions, and stops after three consecutive losses. BTC remains current-round only with a single wallet-wide open position because the available BTC sample does not support position scaling.
 
-`MAX_DAILY_STAKE_USDG=0` disables the daily stake cap. Both launchers use a `300 USDG` daily loss circuit breaker. NVDA pauses after five consecutive losses and allows three wallet-wide open positions; BTC pauses after four consecutive losses and allows two. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
+`MAX_SINGLE_TRADE_USDG` is a fail-closed absolute order cap. Both PM2 profiles explicitly fix trade size and this cap at `9.99 USDG`, preventing stale environment variables from scaling a position. NVDA permits `300 USDG` daily stake, stops at `100 USDG` daily loss, and pauses after three consecutive losses. BTC permits `100 USDG` daily stake, stops at `30 USDG` daily loss, and pauses after two consecutive losses. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
 
-The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Open exposure in one NVDA price range is capped at `29.97 USDG`, allowing three `9.99 USDG` rounds when all other checks pass.
+The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Open exposure in one NVDA price range is capped at `19.98 USDG`.
 
 For 24/7 Windows or Linux VPS operation with both markets, install PM2 and start the included process file:
 
@@ -100,6 +100,13 @@ pm2 start ecosystem.config.cjs
 pm2 save
 pm2 status
 pm2 logs
+```
+
+After changing the process file, reload its environment explicitly so PM2 does not retain stale risk settings:
+
+```bash
+pm2 restart ecosystem.config.cjs --update-env
+pm2 save
 ```
 
 Configure PM2 startup using `pm2 startup` on Linux. On Windows Server, install `pm2-windows-startup`, run `pm2-startup install`, and then run `pm2 save`. PM2 restarts either bot after an unexpected exit; the VPS itself must remain powered on and connected.
