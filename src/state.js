@@ -6,6 +6,7 @@ const emptyState = () => ({
   dailyStake: 0,
   dailyPnl: 0,
   consecutiveLosses: 0,
+  lossStreakBlockedUntil: 0,
   remoteOpenPositions: 0,
   processedRounds: {},
   positions: []
@@ -22,6 +23,7 @@ export class StateStore {
       state = emptyState();
     }
     const today = new Date().toISOString().slice(0, 10);
+    state.lossStreakBlockedUntil ||= 0;
     if (state.day !== today) {
       state.day = today;
       state.dailyStake = 0;
