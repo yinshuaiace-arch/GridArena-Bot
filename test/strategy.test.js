@@ -62,7 +62,7 @@ test('waits for the configured number of stability samples', () => {
     state, config: btcConfig }).ok, true);
 });
 
-test('sizes a high-edge trade with quarter Kelly and bankroll risk budgets', () => {
+test('sizes a high-edge trade with aggressive fractional Kelly and bankroll risk budgets', () => {
   const timestamp = Date.now();
   const market = { asset: 'btc', roundId: 'btc-kelly', price: 64550, gridWidth: 100, multiplier: 2,
     secondsToClose: 90, timestamp };
@@ -71,14 +71,15 @@ test('sizes a high-edge trade with quarter Kelly and bankroll risk budgets', () 
   }));
   const aggressiveConfig = {
     ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
-    minExpectedEdge: 0.05, minMultiplier: 1.2, maxDailyStake: 0, maxDailyStakeFraction: 1,
-    maxDailyLoss: 0, maxDailyLossFraction: 0.1, maxSameRangeExposure: 0,
-    maxSameRangeExposureFraction: 0.2, maxRegimeVolatilityRatio: 0.9,
+    minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.33, maxBankrollFraction: 0.2,
+    maxDailyStake: 0, maxDailyStakeFraction: 0, maxDailyLoss: 0, maxDailyLossFraction: 0.3,
+    maxSameRangeExposure: 0,
+    maxSameRangeExposureFraction: 0.3, maxRegimeVolatilityRatio: 0.9,
     maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3
   };
   const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 }, config: aggressiveConfig });
   assert.equal(result.ok, true);
-  assert.equal(result.order.amount, 150);
+  assert.equal(result.order.amount, 200);
   assert.equal(result.order.survivalProbability, 0.88);
   assert.equal(result.order.expectedEdge, 0.76);
 });
@@ -105,7 +106,7 @@ test('filters a strong BTC trend moving away from the current cell center', () =
   assert.equal(evaluateSignal({ market, prices, state, config: regimeConfig }).reason, 'trending_away_from_cell');
 });
 
-test('uses the standard Kelly formula before applying the quarter-Kelly scale', () => {
+test('uses the standard Kelly formula before applying the configured scale', () => {
   assert.ok(Math.abs(fullKellyFraction(0.7, 1.6) - 0.2) < 1e-9);
   assert.equal(fullKellyFraction(0.5, 1.5), 0);
 });
@@ -125,8 +126,8 @@ test('clips Kelly sizing to the remaining same-range risk budget', () => {
   const budgetConfig = {
     ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
     minExpectedEdge: 0.05, minMultiplier: 1.2, maxOpenPositions: 2,
-    maxDailyStake: 0, maxDailyStakeFraction: 1, maxDailyLoss: 0, maxDailyLossFraction: 0.1,
-    maxSameRangeExposure: 0, maxSameRangeExposureFraction: 0.2,
+    maxDailyStake: 0, maxDailyStakeFraction: 0, maxDailyLoss: 0, maxDailyLossFraction: 0.3,
+    maxSameRangeExposure: 0, maxSameRangeExposureFraction: 0.3,
     maxRegimeVolatilityRatio: 0.9, maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3
   };
   const exposedState = { ...state, availableBalance: 1000, positions: [
@@ -134,7 +135,7 @@ test('clips Kelly sizing to the remaining same-range risk budget', () => {
   ] };
   const result = evaluateSignal({ market, prices, state: exposedState, config: budgetConfig });
   assert.equal(result.ok, true);
-  assert.equal(result.order.amount, 50);
+  assert.equal(result.order.amount, 150);
 });
 
 test('allows another round below the configured open-position limit', () => {
