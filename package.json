@@ -1,0 +1,15 @@
+{
+  "name": "gridarena-auto-executor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --test",
+    "discover": "node src/discover.js"
+  },
+  "dependencies": {
+    "viem": "^2.38.5",
+    "ws": "^8.21.1"
+  }
+}

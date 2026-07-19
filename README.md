@@ -1,0 +1,87 @@
+# GridArena Auto Executor
+
+Local, fail-closed automation for GridArena on Robinhood Testnet.
+
+## Safety defaults
+
+- Starts in `paper` mode.
+- Allows one open position at a time.
+- Deduplicates by round ID.
+- Enforces daily stake, daily loss and loss-streak limits.
+- Live execution remains code-locked until the real contract ABI is decoded and verified.
+- Never use a wallet that holds real assets or reuses its key on another network.
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env
+npm run check
+RUN_ONCE=true MARKET_FILE=./examples/market.json npm start
+```
+
+Node does not load `.env` automatically. Export the variables with your preferred local secret manager or run Node with `--env-file=.env`.
+
+The sample market requires two polling ticks before the stability rule has enough history. For a quick local smoke run, lower `POLL_INTERVAL_MS` and run continuously for several seconds.
+
+## Required discovery
+
+Open the successful `9.99 USDG` transaction in Binance Wallet and record:
+
+1. Transaction hash
+2. Robinhood Testnet RPC URL and chain ID
+3. Destination Arena contract
+4. USDG token contract and decimals
+5. Decoded open-position function and arguments
+6. Position-opened and settlement event topics
+7. Claim-reward function and argument
+
+Then configure `RPC_URL`, `ARENA_CONTRACT`, and `USDG_CONTRACT`. Replace the provisional ABI in `src/adapters/viem-executor.js`, add transaction simulation and tests, and only then remove the live-mode lock.
+
+## Expected market adapter payload
+
+The configured market endpoint must return:
+
+```json
+{
+  "asset": "nvda",
+  "roundId": "unique-round-id",
+  "price": 202.06,
+  "multiplier": 1.54,
+  "secondsToClose": 90,
+  "closeTimestamp": 1784440000000,
+  "timestamp": 1784439910000,
+  "gridWidth": 0.5
+}
+```
+
+## Verified Robinhood Testnet integration
+
+- Chain ID: `46630`
+- RPC: `https://rpc.testnet.chain.robinhood.com`
+- NVDA Arena: `0x03DD61cdeF772cC21579f0921D86538A6f3c383a`
+- BTC Arena: `0xCb8169Ed2B7EAeaE9FB2c0655f8181056fd0609b`
+- USDG: `0x915Ef7c9F9f80a69e3BE47A38EE0Bb47607103ec` (6 decimals)
+- Prepare open: `POST /api/v1/position/prepare`
+- Prepare claim: `POST /api/v1/position/prepare-claim-all`
+
+The bot obtains the live price from GridArena OHLCV, reads the current column and curve from the Arena contract, reads pool weights over the GridArena WebSocket, and asks the official API to build calldata. It simulates every prepared transaction before signing.
+
+The integration has been checked against the successful reference transactions:
+
+- Open: `0xbb5083e8dc03458b03fe067ad9a7906148e9e52629e7cd45749fa8412624c234`
+- Claim: `0xe196d18ef9be7c4cf1cc6ba9971dc8f507f194a0f2aa80e5db4ed406d241401f`
+
+## Enabling live mode
+
+Use a dedicated Robinhood Testnet-only private key:
+
+```bash
+MODE=live MARKET_FILE= PRIVATE_KEY=0x... npm start
+```
+
+Do not reuse a wallet key that is valid on a network containing real assets. Start with the default `9.99 USDG`, one-open-position limit and daily loss limits unchanged.
+
+For unattended macOS operation, make `scripts/run.sh` executable, replace `REPLACE_WITH_PROJECT_PATH` in `deploy/com.gridarena.bot.plist.example`, copy the plist to `~/Library/LaunchAgents/com.gridarena.bot.plist`, and load it with `launchctl`. The process restarts automatically and writes logs under `data/`.
+
+To monitor BTC in a second terminal while NVDA is running, use `./scripts/run-btc.sh`. It reuses the wallet and common settings in `.env`, selects the BTC Arena contract, stores state in `data/state-btc.json`, and defaults BTC's one-minute stability threshold to $20. Override that threshold with `BTC_MAX_PRICE_CHANGE` if needed.
