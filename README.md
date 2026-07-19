@@ -90,6 +90,8 @@ The NVDA launcher applies the leaderboard-derived closed-market profile: it eval
 
 Both PM2 profiles use approximately one-third Kelly sizing and allow a high-edge order to use up to 20% of available bankroll. There is no separate absolute order ceiling or daily turnover cap, supporting leaderboard volume when positive-edge opportunities persist. Same-range exposure is limited to 30%, and a 30% daily loss circuit breaker remains mandatory. NVDA pauses after three consecutive losses; BTC pauses after two. A loss-streak pause lasts two hours, persists across restarts, and then resets automatically.
 
+The daily loss circuit breaker uses wallet-wide realized net PnL across BTC and NVDA. Profits from one asset offset losses from the other, so a wallet that gains `967.89 USDG` and then loses `340.07 USDG` remains approximately `627.82 USDG` positive and continues trading. Asset-specific consecutive-loss cooldowns still apply independently.
+
 The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Both assets filter excessively volatile regimes and trends moving away from the current cell while allowing trends that move back toward its center.
 
 For 24/7 Windows or Linux VPS operation with both markets, install PM2 and start the included process file:

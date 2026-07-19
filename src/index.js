@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
 import { evaluateSignal } from './strategy.js';
-import { recordOpened, recordSettlement, updateLossStreakCircuit } from './risk.js';
+import { recordOpened, recordSettlement, updateLossStreakCircuit, walletDailyPnl } from './risk.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
@@ -22,6 +22,7 @@ async function tick() {
   state.availableBalance = await executor.availableBalance();
   if (config.mode === 'live') {
     const remote = await executor.positions();
+    state.walletDailyPnl = walletDailyPnl(remote);
     state.remoteOpenPositions = remote.filter(item => String(item.status).toLowerCase() === 'open').length;
     for (const local of state.positions.filter(item => item.status === 'open')) {
       const match = remote.find(item => String(item.id).toLowerCase() === String(local.id).toLowerCase());

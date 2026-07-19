@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { updateLossStreakCircuit } from '../src/risk.js';
+import { updateLossStreakCircuit, walletDailyPnl } from '../src/risk.js';
 
 test('starts a persistent cooldown when the loss streak limit is reached', () => {
   const now = 1_000_000;
@@ -17,4 +17,18 @@ test('automatically resets the streak after cooldown expiry', () => {
   assert.deepEqual(result, { blocked: false, changed: true, resumed: true });
   assert.equal(state.consecutiveLosses, 0);
   assert.equal(state.lossStreakBlockedUntil, 0);
+});
+
+test('computes wallet-wide daily net PnL across BTC and NVDA', () => {
+  const positions = [
+    { asset: 'nvda', status: 'won', amount: 339.389, payout: 1307.279, createdAt: '2026-07-19T10:00:00Z' },
+    { asset: 'btc', status: 'lost', amount: 340.068, payout: 0, createdAt: '2026-07-19T11:00:00Z' },
+    { asset: 'btc', status: 'lost', amount: 50, payout: 0, createdAt: '2026-07-18T11:00:00Z' },
+    { asset: 'nvda', status: 'open', amount: 100, payout: 0, createdAt: '2026-07-19T12:00:00Z' }
+  ];
+  assert.equal(walletDailyPnl(positions, new Date('2026-07-19T15:00:00Z')), 627.822);
+});
+
+test('returns null when the API has no dated settlements', () => {
+  assert.equal(walletDailyPnl([{ status: 'won', amount: 10, payout: 20 }]), null);
 });

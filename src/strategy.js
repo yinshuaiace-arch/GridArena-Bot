@@ -102,7 +102,8 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
   const bankroll = Number(state.availableBalance || config.paperBankroll || config.amount);
   const dailyLossLimit = minimumPositive(config.maxDailyLoss, bankroll * config.maxDailyLossFraction);
-  if (state.dailyPnl <= -dailyLossLimit) return { ok: false, reason: 'daily_loss_limit' };
+  const dailyPnl = state.walletDailyPnl ?? state.dailyPnl;
+  if (dailyPnl <= -dailyLossLimit) return { ok: false, reason: 'daily_loss_limit' };
 
   const regime = classifyRegime(recent, market, config);
   if (regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
