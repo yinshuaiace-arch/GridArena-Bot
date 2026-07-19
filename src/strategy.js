@@ -13,7 +13,6 @@ export function cellMetrics(price, width) {
 
 export function evaluateSignal({ market, prices, state, config }) {
   if (!market?.roundId || !Number.isFinite(market.price)) return { ok: false, reason: 'invalid_market' };
-  if (config.amount > config.maxSingleTrade + 1e-9) return { ok: false, reason: 'single_trade_limit' };
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
   const metrics = cellMetrics(market.price, market.gridWidth || 0.5);

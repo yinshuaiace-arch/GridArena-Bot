@@ -18,7 +18,6 @@ export function loadConfig(env = process.env) {
     usdgContract: env.USDG_CONTRACT || '0x915Ef7c9F9f80a69e3BE47A38EE0Bb47607103ec',
     asset: (env.ASSET || 'nvda').toLowerCase(),
     amount: number(env, 'TRADE_AMOUNT_USDG', 9.99),
-    maxSingleTrade: number(env, 'MAX_SINGLE_TRADE_USDG', 9.99),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
     requireMarketClosed: env.REQUIRE_MARKET_CLOSED === 'true',
     minCellEdgeFraction: number(env, 'MIN_CELL_EDGE_FRACTION', 0),
@@ -48,12 +47,6 @@ export function loadConfig(env = process.env) {
   }
   if (config.amount <= 0) {
     throw new Error('TRADE_AMOUNT_USDG must be positive');
-  }
-  if (config.maxSingleTrade <= 0) {
-    throw new Error('MAX_SINGLE_TRADE_USDG must be positive');
-  }
-  if (config.amount > config.maxSingleTrade + 1e-9) {
-    throw new Error('TRADE_AMOUNT_USDG must not exceed MAX_SINGLE_TRADE_USDG');
   }
   if (config.minCellEdgeFraction < 0 || config.minCellEdgeFraction >= 0.5) {
     throw new Error('MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');

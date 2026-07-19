@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cellMetrics, evaluateSignal, priceRange } from '../src/strategy.js';
 
 const config = {
-  amount: 9.99, maxSingleTrade: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
+  amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
   maxDailyStake: 100, maxDailyLoss: 30, maxConsecutiveLosses: 2,
   maxOpenPositions: 1,
   requireMarketClosed: false, minCellEdgeFraction: 0,
@@ -71,15 +71,6 @@ test('zero daily stake limit allows unlimited cumulative stake', () => {
   const highStake = { ...state, dailyStake: 100000 };
   assert.equal(evaluateSignal({ market, prices, state: highStake, config: { ...config, maxDailyStake: 0 } }).ok, true);
   assert.equal(evaluateSignal({ market, prices, state: highStake, config }).reason, 'daily_stake_limit');
-});
-
-test('rejects an order above the absolute single-trade cap', () => {
-  const timestamp = Date.now();
-  const market = { asset: 'btc', roundId: 'btc-risk', price: 64550, gridWidth: 100, multiplier: 2,
-    secondsToClose: 90, timestamp };
-  const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
-  const unsafeConfig = { ...config, amount: 340.068, maxSingleTrade: 9.99, maxPriceChange: 15 };
-  assert.equal(evaluateSignal({ market, prices, state, config: unsafeConfig }).reason, 'single_trade_limit');
 });
 
 test('requires a closed market and rejects only the configured edge band', () => {
