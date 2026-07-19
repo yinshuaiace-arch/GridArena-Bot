@@ -1,5 +1,5 @@
 import {
-  createPublicClient, createWalletClient, erc20Abi, http, maxUint256, parseUnits
+  createPublicClient, createWalletClient, erc20Abi, formatUnits, http, maxUint256, parseUnits
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { GridArenaClient } from './gridarena-client.js';
@@ -43,6 +43,14 @@ export class ViemExecutor {
     await this.ensureAllowance(prepared.to, amount);
     const txHash = await this.sendPrepared(prepared);
     return { id: prepared.trackingUuids?.[0], txHash, submittedAmount: order.amount };
+  }
+
+  async balance() {
+    const value = await this.publicClient.readContract({
+      address: this.config.usdgContract, abi: erc20Abi, functionName: 'balanceOf',
+      args: [this.account.address]
+    });
+    return Number(formatUnits(value, 6));
   }
 
   async claimAll(asset) {

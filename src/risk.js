@@ -4,11 +4,13 @@ export function recordOpened(state, order, result) {
   state.positions.push({ ...order, ...result, status: 'open', openedAt: Date.now() });
 }
 
-export function recordSettlement(state, positionId, payout) {
+export function recordSettlement(state, positionId, payout, settlementStatus = '') {
   const position = state.positions.find(item => item.id === positionId || item.txHash === positionId);
   if (!position || position.status !== 'open') return false;
   position.payout = payout;
   position.pnl = Number((payout - position.amount).toFixed(6));
+  position.settlementStatus = settlementStatus || (payout > 0 ? 'won' : 'lost');
+  position.hit = position.settlementStatus === 'won';
   position.status = position.pnl >= 0 ? 'won' : 'lost';
   position.settledAt = Date.now();
   state.dailyPnl = Number((state.dailyPnl + position.pnl).toFixed(6));
