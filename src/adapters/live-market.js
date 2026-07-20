@@ -67,17 +67,23 @@ const nyseHolidayKeys = year => {
   ]);
 };
 
-export function isUsEquityRegularSession(date = new Date()) {
+export function usEquitySessionPhase(date = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   }).formatToParts(date).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-  if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(parts.weekday)) return false;
+  if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(parts.weekday)) return 'closed';
   const localDate = `${parts.year}-${parts.month}-${parts.day}`;
-  if (nyseHolidayKeys(Number(parts.year)).has(localDate)) return false;
+  if (nyseHolidayKeys(Number(parts.year)).has(localDate)) return 'closed';
   const minutes = Number(parts.hour) * 60 + Number(parts.minute);
-  return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
+  if (minutes < 9 * 60 + 30 || minutes >= 16 * 60) return 'closed';
+  if (minutes < 9 * 60 + 45) return 'opening';
+  if (minutes < 10 * 60 + 30) return 'early';
+  if (minutes < 15 * 60 + 30) return 'core';
+  return 'closing';
 }
+
+export const isUsEquityRegularSession = date => usEquitySessionPhase(date) !== 'closed';
 
 export class LiveMarket {
   constructor(config) {
@@ -151,6 +157,7 @@ export class LiveMarket {
     ]);
     const feeAdjusted = this.config.amount * 0.999;
     const now = Date.now();
+    const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
     return columns.map((column, index) => {
       const closeSeconds = closeSecondsList[index];
       const snapshot = snapshots[String(closeSeconds)];
@@ -172,7 +179,8 @@ export class LiveMarket {
         timestamp: Math.min(now, timestamp || now),
         closeTimestamp,
         gridWidth: this.asset.step,
-        marketClosed: this.config.asset === 'nvda' ? !isUsEquityRegularSession(new Date(now)) : false
+        marketClosed: this.config.asset === 'nvda' ? sessionPhase === 'closed' : false,
+        sessionPhase
       };
     });
   }

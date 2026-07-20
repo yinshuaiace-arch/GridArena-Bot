@@ -92,7 +92,7 @@ Both PM2 profiles use approximately one-third Kelly sizing and allow a high-edge
 
 The daily loss circuit breaker uses wallet-wide realized net PnL across BTC and NVDA. Profits from one asset offset losses from the other, so a wallet that gains `967.89 USDG` and then loses `340.07 USDG` remains approximately `627.82 USDG` positive and continues trading. Asset-specific consecutive-loss cooldowns still apply independently.
 
-The NVDA launcher only trades outside the weekday 09:30-16:00 New York regular session. It excludes the outer 10% on either side of a price cell, starts the multiplier floor at `1.12x`, and adds up to `0.08x` for edge risk plus `0.05x` for observed volatility. Both assets filter excessively volatile regimes and trends moving away from the current cell while allowing trends that move back toward its center.
+The NVDA launcher keeps its existing closed-session strategy and switches to a dedicated NYSE regular-session profile on trading days. The open-session profile skips 09:30-09:45, uses half-sized positions with a higher expected-edge requirement from 09:45-10:30, trades the core 10:30-15:30 window normally, then returns to half size with a higher edge requirement from 15:30-16:00. NYSE holidays are treated as closed sessions. Both profiles exclude the outer 10% on either side of a price cell, apply expected-value and Kelly sizing, and filter excessively volatile regimes or trends moving away from the selected cell.
 
 For 24/7 Windows or Linux VPS operation with both markets, install PM2 and start the included process file:
 

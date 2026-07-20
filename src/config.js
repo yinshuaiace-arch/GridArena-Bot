@@ -29,6 +29,11 @@ export function loadConfig(env = process.env) {
     recoveryKellyMultiplier: number(env, 'RECOVERY_KELLY_MULTIPLIER', 0.4),
     highEdgeThreshold: number(env, 'HIGH_EDGE_THRESHOLD', 0.35),
     highEdgeKellyBoost: number(env, 'HIGH_EDGE_KELLY_BOOST', 1.15),
+    nvdaSessionStrategy: env.NVDA_SESSION_STRATEGY === 'true',
+    nvdaEarlyKellyMultiplier: number(env, 'NVDA_EARLY_KELLY_MULTIPLIER', 0.5),
+    nvdaClosingKellyMultiplier: number(env, 'NVDA_CLOSING_KELLY_MULTIPLIER', 0.5),
+    nvdaEarlyEdgePremium: number(env, 'NVDA_EARLY_EDGE_PREMIUM', 0.10),
+    nvdaClosingEdgePremium: number(env, 'NVDA_CLOSING_EDGE_PREMIUM', 0.08),
     minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
     probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
@@ -79,11 +84,14 @@ export function loadConfig(env = process.env) {
     ['BTC_TREND_KELLY_SCALE', config.btcTrendKellyScale],
     ['BTC_MAX_BANKROLL_FRACTION', config.btcMaxBankrollFraction],
     ['RECOVERY_KELLY_MULTIPLIER', config.recoveryKellyMultiplier],
+    ['NVDA_EARLY_KELLY_MULTIPLIER', config.nvdaEarlyKellyMultiplier],
+    ['NVDA_CLOSING_KELLY_MULTIPLIER', config.nvdaClosingKellyMultiplier],
     ['PROBABILITY_CEILING', config.probabilityCeiling]
   ]) {
     if (value <= 0 || value > 1) throw new Error(`${name} must be greater than 0 and at most 1`);
   }
-  if (config.minExpectedEdge < 0) throw new Error('MIN_EXPECTED_EDGE must not be negative');
+  if (config.minExpectedEdge < 0 || config.nvdaEarlyEdgePremium < 0
+    || config.nvdaClosingEdgePremium < 0) throw new Error('Expected-edge limits must not be negative');
   if (config.highEdgeThreshold < config.minExpectedEdge || config.highEdgeKellyBoost < 1
     || config.highEdgeKellyBoost > 2) {
     throw new Error('High-edge sizing requires a valid threshold and a boost from 1 to 2');

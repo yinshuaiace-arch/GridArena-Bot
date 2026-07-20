@@ -208,3 +208,35 @@ test('raises minimum multiplier near an edge and caps same-range exposure', () =
   assert.equal(evaluateSignal({ market: { ...market, multiplier: 2 }, prices, state: exposedState,
     config: { ...dynamicConfig, maxOpenPositions: 3, maxSameRangeExposure: 19.98 } }).reason, 'same_range_exposure_limit');
 });
+
+test('uses the opening buffer while preserving the existing closed-session strategy', () => {
+  const timestamp = Date.now();
+  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
+  const market = { asset: 'nvda', roundId: 'nvda-session', price: 202.25, multiplier: 2,
+    secondsToClose: 150, timestamp, sessionPhase: 'opening' };
+  const sessionConfig = { ...config, nvdaSessionStrategy: true };
+  assert.equal(evaluateSignal({ market, prices, state, config: sessionConfig }).reason,
+    'nvda_opening_buffer');
+  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'closed' }, prices, state,
+    config: sessionConfig }).ok, true);
+  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core' }, prices, state,
+    config: sessionConfig }).ok, true);
+});
+
+test('halves NVDA Kelly sizing during early and closing volatility windows', () => {
+  const timestamp = Date.now();
+  const prices = Array.from({ length: 5 }, (_, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price: 202.25
+  }));
+  const market = { asset: 'nvda', roundId: 'nvda-early', price: 202.25, multiplier: 2,
+    secondsToClose: 150, timestamp, sessionPhase: 'early' };
+  const sessionConfig = { ...config, dynamicPositionSizing: true, nvdaSessionStrategy: true,
+    minStabilitySamples: 5, maxPriceChange: 1, maxDailyStake: 0,
+    maxSameRangeExposureFraction: 0.3, highEdgeThreshold: 0.35, highEdgeKellyBoost: 1.15,
+    nvdaEarlyKellyMultiplier: 0.5, nvdaEarlyEdgePremium: 0.1 };
+  const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 },
+    config: sessionConfig });
+  assert.equal(result.ok, true);
+  assert.equal(result.order.sessionPhase, 'early');
+  assert.equal(result.order.kellyScale, 0.14375);
+});

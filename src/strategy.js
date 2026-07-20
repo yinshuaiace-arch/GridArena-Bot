@@ -83,6 +83,10 @@ export function evaluateSignal({ market, prices, state, config }) {
   const metrics = cellMetrics(market.price, market.gridWidth || 0.5);
   const asset = String(market.asset || '').toLowerCase();
   const isBitcoin = asset === 'btc' || asset === 'bitcoin';
+  const isNvda = asset === 'nvda' || asset === 'nvidia';
+  if (isNvda && config.nvdaSessionStrategy) {
+    if (market.sessionPhase === 'opening') return { ok: false, reason: 'nvda_opening_buffer' };
+  }
   const rangeKey = `${market.asset}:${metrics.range.lower}:${metrics.range.upper}`;
   const rangeRisk = state.rangeLosses?.[rangeKey];
   if (Number(rangeRisk?.blockedUntil || 0) > Number(market.timestamp || Date.now())) {
@@ -120,6 +124,14 @@ export function evaluateSignal({ market, prices, state, config }) {
     + (1 - metrics.centerScore) * config.multiplierEdgePenalty
     + volatilityRatio * config.multiplierVolatilityPenalty;
   const probability = estimateCellProbability({ market, metrics, regime, config });
+  const sessionKellyMultiplier = isNvda && market.sessionPhase === 'early'
+    ? Number(config.nvdaEarlyKellyMultiplier ?? 0.5)
+    : isNvda && market.sessionPhase === 'closing'
+      ? Number(config.nvdaClosingKellyMultiplier ?? 0.5) : 1;
+  const sessionEdgePremium = isNvda && market.sessionPhase === 'early'
+    ? Number(config.nvdaEarlyEdgePremium ?? 0.10)
+    : isNvda && market.sessionPhase === 'closing'
+      ? Number(config.nvdaClosingEdgePremium ?? 0.08) : 0;
   let amount = config.amount;
   let multiplier = quoteMultiplier(market, amount);
   let effectiveKellyScale = config.kellyScale;
@@ -138,7 +150,8 @@ export function evaluateSignal({ market, prices, state, config }) {
     const highEdgeBoost = !isBitcoin && preliminaryEdge >= Number(config.highEdgeThreshold ?? 0.35)
       ? Number(config.highEdgeKellyBoost ?? 1.15) : 1;
     effectiveKellyScale = regimeKellyScale
-      * (state.recoveryMode ? Number(config.recoveryKellyMultiplier ?? 0.4) : 1) * highEdgeBoost;
+      * (state.recoveryMode ? Number(config.recoveryKellyMultiplier ?? 0.4) : 1)
+      * highEdgeBoost * sessionKellyMultiplier;
     const dailyStakeLimit = minimumPositive(config.maxDailyStake, bankroll * config.maxDailyStakeFraction);
     const rangeLimit = minimumPositive(config.maxSameRangeExposure,
       bankroll * sameRangeFraction);
@@ -165,7 +178,9 @@ export function evaluateSignal({ market, prices, state, config }) {
   }
   if (multiplier < requiredMultiplier) return { ok: false, reason: 'multiplier_too_low' };
   const expectedEdge = probability * multiplier - 1;
-  if (expectedEdge < config.minExpectedEdge) return { ok: false, reason: 'expected_edge_too_low' };
+  if (expectedEdge < config.minExpectedEdge + sessionEdgePremium) {
+    return { ok: false, reason: 'expected_edge_too_low' };
+  }
 
   return {
     ok: true,
@@ -183,6 +198,7 @@ export function evaluateSignal({ market, prices, state, config }) {
       kellyFraction: Number((amount / bankroll).toFixed(6)),
       kellyScale: Number(effectiveKellyScale.toFixed(6)),
       recoveryMode: Boolean(state.recoveryMode),
+      sessionPhase: market.sessionPhase || null,
       regime: regime.type,
       cellEdgeFraction: Number(metrics.edgeFraction.toFixed(6)),
       expiresAt: market.closeTimestamp
