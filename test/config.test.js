@@ -18,6 +18,9 @@ test('loads the aggressive one-third-Kelly profile', () => {
   assert.equal(config.maxDailyLossFraction, 0.3);
   assert.equal(config.dailyLossCooldownSeconds, 7200);
   assert.equal(config.maxSameRangeExposureFraction, 0.3);
+  assert.equal(config.btcMaxBankrollFraction, 0.12);
+  assert.equal(config.btcMaxSameRangeExposureFraction, 0.15);
+  assert.equal(config.recoveryKellyMultiplier, 0.4);
 });
 
 test('rejects invalid Kelly and bankroll fractions', () => {

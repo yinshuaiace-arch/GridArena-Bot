@@ -62,7 +62,7 @@ test('waits for the configured number of stability samples', () => {
     state, config: btcConfig }).ok, true);
 });
 
-test('sizes a high-edge trade with aggressive fractional Kelly and bankroll risk budgets', () => {
+test('caps a high-edge BTC trade at the asset-specific bankroll limit', () => {
   const timestamp = Date.now();
   const market = { asset: 'btc', roundId: 'btc-kelly', price: 64550, gridWidth: 100, multiplier: 2,
     secondsToClose: 90, timestamp };
@@ -79,7 +79,7 @@ test('sizes a high-edge trade with aggressive fractional Kelly and bankroll risk
   };
   const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 }, config: aggressiveConfig });
   assert.equal(result.ok, true);
-  assert.equal(result.order.amount, 200);
+  assert.equal(result.order.amount, 120);
   assert.equal(result.order.survivalProbability, 0.88);
   assert.equal(result.order.expectedEdge, 0.76);
 });
@@ -116,7 +116,7 @@ test('re-quotes larger Kelly positions against grid liquidity', () => {
   assert.ok(quoteMultiplier(market, 150) < quoteMultiplier(market, 9.99));
 });
 
-test('clips Kelly sizing to the remaining same-range risk budget', () => {
+test('enforces the tighter BTC same-range exposure budget', () => {
   const timestamp = Date.now();
   const market = { asset: 'btc', roundId: 'btc-range-budget', price: 64550, gridWidth: 100, multiplier: 2,
     secondsToClose: 90, timestamp };
@@ -134,8 +134,37 @@ test('clips Kelly sizing to the remaining same-range risk budget', () => {
     { asset: 'btc', status: 'open', amount: 150, range: { lower: 64500, upper: 64600 } }
   ] };
   const result = evaluateSignal({ market, prices, state: exposedState, config: budgetConfig });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'kelly_below_minimum');
+});
+
+test('rejects a price range during its loss cooldown', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-range-cooldown', price: 64350, gridWidth: 100,
+    multiplier: 2, secondsToClose: 90, timestamp };
+  const blockedState = { ...state, rangeLosses: {
+    'btc:64300:64400': { consecutiveLosses: 2, blockedUntil: timestamp + 1000 }
+  } };
+  assert.equal(evaluateSignal({ market, prices: [], state: blockedState, config }).reason,
+    'range_loss_cooldown');
+});
+
+test('uses 40% Kelly sizing for the first trade after a cooldown', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-recovery', price: 64550, gridWidth: 100,
+    multiplier: 2, secondsToClose: 90, timestamp };
+  const prices = Array.from({ length: 5 }, (_, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price: 64550
+  }));
+  const recoveryConfig = { ...config, dynamicPositionSizing: true, minStabilitySamples: 5,
+    maxPriceChange: 15, minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.33,
+    maxBankrollFraction: 0.2, maxDailyStake: 0, maxSameRangeExposureFraction: 0.3,
+    recoveryKellyMultiplier: 0.4 };
+  const result = evaluateSignal({ market, prices,
+    state: { ...state, availableBalance: 1000, recoveryMode: true }, config: recoveryConfig });
   assert.equal(result.ok, true);
-  assert.equal(result.order.amount, 150);
+  assert.equal(result.order.kellyScale, 0.132);
+  assert.ok(result.order.amount < 120);
 });
 
 test('allows another round below the configured open-position limit', () => {

@@ -81,6 +81,13 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
   const metrics = cellMetrics(market.price, market.gridWidth || 0.5);
+  const asset = String(market.asset || '').toLowerCase();
+  const isBitcoin = asset === 'btc' || asset === 'bitcoin';
+  const rangeKey = `${market.asset}:${metrics.range.lower}:${metrics.range.upper}`;
+  const rangeRisk = state.rangeLosses?.[rangeKey];
+  if (Number(rangeRisk?.blockedUntil || 0) > Number(market.timestamp || Date.now())) {
+    return { ok: false, reason: 'range_loss_cooldown' };
+  }
   if (metrics.edgeFraction < config.minCellEdgeFraction) return { ok: false, reason: 'price_near_cell_edge' };
   const localOpenPositions = state.positions.filter(position => position.status === 'open').length;
   const openPositions = Math.max(state.remoteOpenPositions || 0, localOpenPositions);
@@ -115,18 +122,34 @@ export function evaluateSignal({ market, prices, state, config }) {
   const probability = estimateCellProbability({ market, metrics, regime, config });
   let amount = config.amount;
   let multiplier = quoteMultiplier(market, amount);
+  let effectiveKellyScale = config.kellyScale;
   if (config.dynamicPositionSizing) {
+    const maxBankrollFraction = isBitcoin
+      ? Math.min(config.maxBankrollFraction, Number(config.btcMaxBankrollFraction ?? 0.12))
+      : config.maxBankrollFraction;
+    const sameRangeFraction = isBitcoin
+      ? Math.min(config.maxSameRangeExposureFraction || Infinity,
+        Number(config.btcMaxSameRangeExposureFraction ?? 0.15))
+      : config.maxSameRangeExposureFraction;
+    const regimeKellyScale = isBitcoin && regime.type === 'trending'
+      ? Math.min(config.kellyScale, Number(config.btcTrendKellyScale ?? 0.12))
+      : config.kellyScale;
+    const preliminaryEdge = probability * multiplier - 1;
+    const highEdgeBoost = !isBitcoin && preliminaryEdge >= Number(config.highEdgeThreshold ?? 0.35)
+      ? Number(config.highEdgeKellyBoost ?? 1.15) : 1;
+    effectiveKellyScale = regimeKellyScale
+      * (state.recoveryMode ? Number(config.recoveryKellyMultiplier ?? 0.4) : 1) * highEdgeBoost;
     const dailyStakeLimit = minimumPositive(config.maxDailyStake, bankroll * config.maxDailyStakeFraction);
     const rangeLimit = minimumPositive(config.maxSameRangeExposure,
-      bankroll * config.maxSameRangeExposureFraction);
+      bankroll * sameRangeFraction);
     const riskCapacity = Math.max(0, Math.min(
       bankroll,
       dailyStakeLimit - state.dailyStake,
       rangeLimit - sameRangeExposure
     ));
     for (let iteration = 0; iteration < 2; iteration += 1) {
-      const scaledKelly = Math.min(config.maxBankrollFraction,
-        fullKellyFraction(probability, multiplier) * config.kellyScale);
+      const scaledKelly = Math.min(maxBankrollFraction,
+        fullKellyFraction(probability, multiplier) * effectiveKellyScale);
       amount = Math.min(bankroll * scaledKelly, riskCapacity);
       multiplier = quoteMultiplier(market, amount);
     }
@@ -158,6 +181,8 @@ export function evaluateSignal({ market, prices, state, config }) {
       survivalProbability: Number(probability.toFixed(6)),
       expectedEdge: Number(expectedEdge.toFixed(6)),
       kellyFraction: Number((amount / bankroll).toFixed(6)),
+      kellyScale: Number(effectiveKellyScale.toFixed(6)),
+      recoveryMode: Boolean(state.recoveryMode),
       regime: regime.type,
       cellEdgeFraction: Number(metrics.edgeFraction.toFixed(6)),
       expiresAt: market.closeTimestamp

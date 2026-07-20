@@ -23,6 +23,12 @@ export function loadConfig(env = process.env) {
     minTradeAmount: number(env, 'MIN_TRADE_AMOUNT_USDG', 9.99),
     kellyScale: number(env, 'KELLY_SCALE', 0.25),
     maxBankrollFraction: number(env, 'MAX_BANKROLL_FRACTION', 0.15),
+    btcTrendKellyScale: number(env, 'BTC_TREND_KELLY_SCALE', 0.12),
+    btcMaxBankrollFraction: number(env, 'BTC_MAX_BANKROLL_FRACTION', 0.12),
+    btcMaxSameRangeExposureFraction: number(env, 'BTC_MAX_SAME_RANGE_EXPOSURE_FRACTION', 0.15),
+    recoveryKellyMultiplier: number(env, 'RECOVERY_KELLY_MULTIPLIER', 0.4),
+    highEdgeThreshold: number(env, 'HIGH_EDGE_THRESHOLD', 0.35),
+    highEdgeKellyBoost: number(env, 'HIGH_EDGE_KELLY_BOOST', 1.15),
     minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
     probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
@@ -41,6 +47,8 @@ export function loadConfig(env = process.env) {
     dailyLossCooldownSeconds: number(env, 'DAILY_LOSS_COOLDOWN_SECONDS', 7200),
     maxConsecutiveLosses: number(env, 'MAX_CONSECUTIVE_LOSSES', 2),
     lossStreakCooldownSeconds: number(env, 'LOSS_STREAK_COOLDOWN_SECONDS', 7200),
+    rangeMaxConsecutiveLosses: number(env, 'RANGE_MAX_CONSECUTIVE_LOSSES', 2),
+    rangeLossCooldownSeconds: number(env, 'RANGE_LOSS_COOLDOWN_SECONDS', 7200),
     maxOpenPositions: number(env, 'MAX_OPEN_POSITIONS', 1),
     lookaheadRounds: number(env, 'LOOKAHEAD_ROUNDS', 0),
     pollIntervalMs: number(env, 'POLL_INTERVAL_MS', 10000),
@@ -68,11 +76,18 @@ export function loadConfig(env = process.env) {
   for (const [name, value] of [
     ['KELLY_SCALE', config.kellyScale],
     ['MAX_BANKROLL_FRACTION', config.maxBankrollFraction],
+    ['BTC_TREND_KELLY_SCALE', config.btcTrendKellyScale],
+    ['BTC_MAX_BANKROLL_FRACTION', config.btcMaxBankrollFraction],
+    ['RECOVERY_KELLY_MULTIPLIER', config.recoveryKellyMultiplier],
     ['PROBABILITY_CEILING', config.probabilityCeiling]
   ]) {
     if (value <= 0 || value > 1) throw new Error(`${name} must be greater than 0 and at most 1`);
   }
   if (config.minExpectedEdge < 0) throw new Error('MIN_EXPECTED_EDGE must not be negative');
+  if (config.highEdgeThreshold < config.minExpectedEdge || config.highEdgeKellyBoost < 1
+    || config.highEdgeKellyBoost > 2) {
+    throw new Error('High-edge sizing requires a valid threshold and a boost from 1 to 2');
+  }
   if (config.minCellEdgeFraction < 0 || config.minCellEdgeFraction >= 0.5) {
     throw new Error('MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');
   }
@@ -86,6 +101,7 @@ export function loadConfig(env = process.env) {
     ['MAX_DAILY_STAKE_FRACTION', config.maxDailyStakeFraction],
     ['MAX_DAILY_LOSS_FRACTION', config.maxDailyLossFraction],
     ['MAX_SAME_RANGE_EXPOSURE_FRACTION', config.maxSameRangeExposureFraction],
+    ['BTC_MAX_SAME_RANGE_EXPOSURE_FRACTION', config.btcMaxSameRangeExposureFraction],
     ['MAX_REGIME_VOLATILITY_RATIO', config.maxRegimeVolatilityRatio],
     ['MAX_TREND_EFFICIENCY', config.maxTrendEfficiency],
     ['MAX_FORECAST_MOVE_FRACTION', config.maxForecastMoveFraction]
@@ -96,8 +112,12 @@ export function loadConfig(env = process.env) {
     throw new Error('MAX_OPEN_POSITIONS must be a positive integer');
   }
   if (config.lossStreakCooldownSeconds < 0 || config.dailyLossCooldownSeconds < 0
-    || config.lossStreakCooldownSeconds > 7200 || config.dailyLossCooldownSeconds > 7200) {
+    || config.rangeLossCooldownSeconds < 0 || config.lossStreakCooldownSeconds > 7200
+    || config.dailyLossCooldownSeconds > 7200 || config.rangeLossCooldownSeconds > 7200) {
     throw new Error('Cooldown seconds must be from 0 to 7200');
+  }
+  if (!Number.isInteger(config.rangeMaxConsecutiveLosses) || config.rangeMaxConsecutiveLosses < 1) {
+    throw new Error('RANGE_MAX_CONSECUTIVE_LOSSES must be a positive integer');
   }
   if (!Number.isInteger(config.lookaheadRounds) || config.lookaheadRounds < 0 || config.lookaheadRounds > 6) {
     throw new Error('LOOKAHEAD_ROUNDS must be an integer from 0 to 6');

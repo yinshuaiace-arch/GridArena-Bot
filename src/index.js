@@ -30,7 +30,8 @@ async function tick() {
       const match = remote.find(item => String(item.id).toLowerCase() === String(local.id).toLowerCase());
       const status = String(match?.status || '').toLowerCase();
       if (['won', 'lost', 'refunded'].includes(status)) {
-        recordSettlement(state, local.id, Number(match.payout || (status === 'refunded' ? local.amount : 0)));
+        recordSettlement(state, local.id,
+          Number(match.payout || (status === 'refunded' ? local.amount : 0)), config);
         log('position_settled', { id: local.id, status, payout: match.payout });
       }
     }
