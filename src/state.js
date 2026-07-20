@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { summarizeSettledPositions } from './edge-report.js';
 
 const emptyState = () => ({
   day: new Date().toISOString().slice(0, 10),
@@ -13,7 +14,8 @@ const emptyState = () => ({
   dailyLossTriggeredDay: '',
   remoteOpenPositions: 0,
   processedRounds: {},
-  positions: []
+  positions: [],
+  lastEdgeReportDay: ''
 });
 
 export class StateStore {
@@ -32,7 +34,13 @@ export class StateStore {
     state.rangeLosses ||= {};
     state.dailyLossBlockedUntil ||= 0;
     state.dailyLossTriggeredDay ||= '';
+    state.lastEdgeReportDay ||= '';
+    state.pendingEdgeReport = null;
     if (state.day !== today) {
+      if (state.lastEdgeReportDay !== state.day) {
+        state.pendingEdgeReport = summarizeSettledPositions(state.positions, { day: state.day });
+        state.lastEdgeReportDay = state.day;
+      }
       state.day = today;
       state.dailyStake = 0;
       state.dailyPnl = 0;
@@ -46,7 +54,8 @@ export class StateStore {
   async save(state) {
     await mkdir(dirname(this.path), { recursive: true });
     const temp = `${this.path}.tmp`;
-    await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    const { pendingEdgeReport, ...persisted } = state;
+    await writeFile(temp, `${JSON.stringify(persisted, null, 2)}\n`, { mode: 0o600 });
     await rename(temp, this.path);
   }
 }

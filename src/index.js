@@ -4,6 +4,7 @@ import { evaluateSignal } from './strategy.js';
 import {
   recordOpened, recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
 } from './risk.js';
+import { settlementEdgeSnapshot } from './edge-report.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
@@ -21,6 +22,10 @@ const log = (event, data = {}) => console.log(JSON.stringify({ time: new Date().
 
 async function tick() {
   const state = await store.load();
+  if (state.pendingEdgeReport) {
+    log('daily_edge_report', state.pendingEdgeReport);
+    state.pendingEdgeReport = null;
+  }
   if (config.tradingEnabled === false) {
     return log('skip', { reason: 'trading_disabled', asset: config.asset });
   }
@@ -35,7 +40,7 @@ async function tick() {
       if (['won', 'lost', 'refunded'].includes(status)) {
         recordSettlement(state, local.id,
           Number(match.payout || (status === 'refunded' ? local.amount : 0)), config);
-        log('position_settled', { id: local.id, status, payout: match.payout });
+        log('position_settled', settlementEdgeSnapshot(local));
       }
     }
     if (config.autoClaim) {
@@ -81,7 +86,23 @@ async function tick() {
   const result = await executor.open(decision.order);
   recordOpened(state, decision.order, result);
   await store.save(state);
-  log(config.mode === 'paper' ? 'paper_open' : 'position_opened', { order: decision.order, result });
+  log(config.mode === 'paper' ? 'paper_open' : 'position_opened', {
+    order: {
+      asset: decision.order.asset,
+      roundId: decision.order.roundId,
+      amount: decision.order.amount,
+      quotedMultiplier: decision.order.quotedMultiplier,
+      requiredMultiplier: decision.order.requiredMultiplier,
+      survivalProbability: decision.order.survivalProbability,
+      expectedEdge: decision.order.expectedEdge,
+      strategyProfile: decision.order.strategyProfile,
+      signalType: decision.order.signalType,
+      sessionPhase: decision.order.sessionPhase,
+      contractionRatio: decision.order.contractionRatio,
+      cellEdgeFraction: decision.order.cellEdgeFraction
+    },
+    result
+  });
 }
 
 async function main() {

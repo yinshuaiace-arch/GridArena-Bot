@@ -56,14 +56,18 @@ const spreadOf = samples => {
     - Math.min(...samples.map(sample => sample.price));
 };
 
-export function parseUtcHourBlacklist(value) {
+export function parseUtcHourList(value, { defaultHours = [] } = {}) {
   if (Array.isArray(value)) {
     return value.map(Number).filter(hour => Number.isInteger(hour) && hour >= 0 && hour <= 23);
   }
-  if (value == null || value === '') return [13, 14, 15];
+  if (value == null || value === '') return [...defaultHours];
   return String(value).split(',')
     .map(part => Number(part.trim()))
     .filter(hour => Number.isInteger(hour) && hour >= 0 && hour <= 23);
+}
+
+export function parseUtcHourBlacklist(value) {
+  return parseUtcHourList(value, { defaultHours: [13, 14, 15] });
 }
 
 export function measureContractionWindows(prices, timestamp, config = {}) {
@@ -118,8 +122,12 @@ export function evaluateBtcVolContractionV2({ market, prices, state, config }) {
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
 
   const timestamp = Number(market.timestamp || Date.now());
-  const blacklist = parseUtcHourBlacklist(config.btcUtcHourBlacklist);
   const hourUtc = new Date(timestamp).getUTCHours();
+  const whitelist = parseUtcHourList(config.btcUtcHourWhitelist);
+  if (whitelist.length && !whitelist.includes(hourUtc)) {
+    return { ok: false, reason: 'btc_hour_whitelist' };
+  }
+  const blacklist = parseUtcHourBlacklist(config.btcUtcHourBlacklist);
   if (blacklist.includes(hourUtc)) return { ok: false, reason: 'btc_hour_blacklist' };
 
   const gridWidth = market.gridWidth || 100;

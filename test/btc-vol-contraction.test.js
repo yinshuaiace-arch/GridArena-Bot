@@ -5,7 +5,8 @@ import {
   evaluateBtcVolContractionV2,
   isVolatilityContracted,
   measureContractionWindows,
-  parseUtcHourBlacklist
+  parseUtcHourBlacklist,
+  parseUtcHourList
 } from '../src/btc-vol-contraction.js';
 
 const baseConfig = {
@@ -71,6 +72,8 @@ const makePrices = (timestamp, priorSpread, recentSpread) => {
 test('parses UTC hour blacklist defaults', () => {
   assert.deepEqual(parseUtcHourBlacklist(''), [13, 14, 15]);
   assert.deepEqual(parseUtcHourBlacklist('1,2,25,x'), [1, 2]);
+  assert.deepEqual(parseUtcHourList(''), []);
+  assert.deepEqual(parseUtcHourList('0,1,8'), [0, 1, 8]);
 });
 
 test('detects volatility contraction across prior and recent windows', () => {
@@ -127,6 +130,18 @@ test('evaluateSignal routes BTC to vol-contraction v2 by default', () => {
   });
   assert.equal(result.ok, true);
   assert.equal(result.order.signalType, 'btc_vol_contraction_v2');
+});
+
+test('rejects hours outside optional UTC whitelist', () => {
+  const timestamp = Date.UTC(2026, 6, 20, 10, 0, 0);
+  const market = {
+    asset: 'btc', roundId: 'btc-v2-whitelist', price: 64550, gridWidth: 100, multiplier: 2.2,
+    secondsToClose: 400, timestamp, rowIndex: 645
+  };
+  assert.equal(evaluateBtcVolContractionV2({
+    market, prices: makePrices(timestamp, 120, 30), state,
+    config: { ...baseConfig, btcUtcHourWhitelist: '0,1,2,3,4,5,6,7,8' }
+  }).reason, 'btc_hour_whitelist');
 });
 
 test('rejects low multipliers under vol-contraction v2', () => {

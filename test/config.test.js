@@ -23,7 +23,8 @@ test('loads the aggressive one-third-Kelly profile', () => {
   assert.equal(config.recoveryKellyMultiplier, 0.4);
   assert.equal(config.tradingEnabled, true);
   assert.equal(config.maxTradeAmount, 0);
-  assert.equal(config.nvdaClosedKellyMultiplier, 0.5);
+  assert.equal(config.nvdaClosedKellyMultiplier, 0.75);
+  assert.equal(config.nvdaOpenTradingEnabled, false);
 });
 
 test('loads profit-guard caps and can disable trading', () => {
@@ -36,7 +37,8 @@ test('loads profit-guard caps and can disable trading', () => {
     ENTRY_MAX_SECONDS: '900',
     RANGE_MAX_CONSECUTIVE_LOSSES: '1',
     NVDA_CLOSED_KELLY_MULTIPLIER: '0.5',
-    NVDA_CLOSED_EDGE_PREMIUM: '0.05'
+    NVDA_CLOSED_EDGE_PREMIUM: '0.05',
+    NVDA_OPEN_TRADING_ENABLED: 'true'
   });
   assert.equal(config.tradingEnabled, false);
   assert.equal(config.maxTradeAmount, 100);
@@ -46,6 +48,7 @@ test('loads profit-guard caps and can disable trading', () => {
   assert.equal(config.entryMaxSeconds, 900);
   assert.equal(config.rangeMaxConsecutiveLosses, 1);
   assert.equal(config.nvdaClosedEdgePremium, 0.05);
+  assert.equal(config.nvdaOpenTradingEnabled, true);
 });
 
 test('rejects invalid Kelly and bankroll fractions', () => {

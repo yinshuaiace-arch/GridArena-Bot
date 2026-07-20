@@ -151,7 +151,8 @@ export class LiveMarket {
     const [{ price, timestamp, nvdaMetrics }, timing] = await Promise.all([this.latestPrice(), this.contractTiming()]);
     const now = Date.now();
     const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
-    const openSignal = sessionPhase && sessionPhase !== 'closed'
+    const openTradingEnabled = this.config.asset === 'nvda' && this.config.nvdaOpenTradingEnabled === true;
+    const openSignal = openTradingEnabled && sessionPhase && sessionPhase !== 'closed'
       ? selectNvdaOpenSignal(nvdaMetrics, this.asset.step, {
         enableMeanReversion: this.config.nvdaOpenEnableMeanReversion === true
       }) : null;

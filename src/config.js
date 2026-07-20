@@ -35,7 +35,7 @@ export function loadConfig(env = process.env) {
     btcMinExpectedEdge: number(env, 'BTC_MIN_EXPECTED_EDGE', 0.12),
     btcProbabilityCeiling: number(env, 'BTC_PROBABILITY_CEILING', 0.65),
     btcEntryMinSeconds: number(env, 'BTC_ENTRY_MIN_SECONDS', 240),
-    btcEntryMaxSeconds: number(env, 'BTC_ENTRY_MAX_SECONDS', 720),
+    btcEntryMaxSeconds: number(env, 'BTC_ENTRY_MAX_SECONDS', 480),
     btcContractionWindowSeconds: number(env, 'BTC_CONTRACTION_WINDOW_SECONDS', 180),
     btcPriorWindowSeconds: number(env, 'BTC_PRIOR_WINDOW_SECONDS', 180),
     btcMinContractionSamples: number(env, 'BTC_MIN_CONTRACTION_SAMPLES', 4),
@@ -45,23 +45,29 @@ export function loadConfig(env = process.env) {
     btcMaxContractionDrift: number(env, 'BTC_MAX_CONTRACTION_DRIFT', 25),
     btcMinCellEdgeFraction: number(env, 'BTC_MIN_CELL_EDGE_FRACTION', 0.20),
     btcUtcHourBlacklist: env.BTC_UTC_HOUR_BLACKLIST || '13,14,15',
+    btcUtcHourWhitelist: env.BTC_UTC_HOUR_WHITELIST || '',
     recoveryKellyMultiplier: number(env, 'RECOVERY_KELLY_MULTIPLIER', 0.4),
     highEdgeThreshold: number(env, 'HIGH_EDGE_THRESHOLD', 0.35),
     highEdgeKellyBoost: number(env, 'HIGH_EDGE_KELLY_BOOST', 1.15),
     nvdaSessionStrategy: env.NVDA_SESSION_STRATEGY === 'true',
     nvdaEarlyKellyMultiplier: number(env, 'NVDA_EARLY_KELLY_MULTIPLIER', 0.5),
     nvdaClosingKellyMultiplier: number(env, 'NVDA_CLOSING_KELLY_MULTIPLIER', 0.5),
-    nvdaClosedKellyMultiplier: number(env, 'NVDA_CLOSED_KELLY_MULTIPLIER', 0.5),
+    nvdaClosedKellyMultiplier: number(env, 'NVDA_CLOSED_KELLY_MULTIPLIER', 0.75),
     nvdaCoreKellyMultiplier: number(env, 'NVDA_CORE_KELLY_MULTIPLIER', 1.15),
     nvdaEarlyEdgePremium: number(env, 'NVDA_EARLY_EDGE_PREMIUM', 0.10),
     nvdaClosingEdgePremium: number(env, 'NVDA_CLOSING_EDGE_PREMIUM', 0.08),
-    nvdaClosedEdgePremium: number(env, 'NVDA_CLOSED_EDGE_PREMIUM', 0.05),
+    nvdaClosedEdgePremium: number(env, 'NVDA_CLOSED_EDGE_PREMIUM', 0.08),
+    nvdaClosedMaxSpread: number(env, 'NVDA_CLOSED_MAX_SPREAD', 0.035),
+    nvdaClosedMinCellEdgeFraction: number(env, 'NVDA_CLOSED_MIN_CELL_EDGE_FRACTION', 0.15),
+    nvdaClosedEntryMinSeconds: number(env, 'NVDA_CLOSED_ENTRY_MIN_SECONDS', 300),
+    nvdaClosedEntryMaxSeconds: number(env, 'NVDA_CLOSED_ENTRY_MAX_SECONDS', 480),
     nvdaOpenKellyScale: number(env, 'NVDA_OPEN_KELLY_SCALE', 0.25),
     nvdaOpenMaxBankrollFraction: number(env, 'NVDA_OPEN_MAX_BANKROLL_FRACTION', 0.15),
-    nvdaOpenMinExpectedEdge: number(env, 'NVDA_OPEN_MIN_EXPECTED_EDGE', 0.12),
-    nvdaOpenMinMultiplier: number(env, 'NVDA_OPEN_MIN_MULTIPLIER', 1.2),
-    nvdaOpenAllowCellSurvivalFallback: env.NVDA_OPEN_ALLOW_CELL_SURVIVAL_FALLBACK !== 'false',
+    nvdaOpenMinExpectedEdge: number(env, 'NVDA_OPEN_MIN_EXPECTED_EDGE', 0.15),
+    nvdaOpenMinMultiplier: number(env, 'NVDA_OPEN_MIN_MULTIPLIER', 1.4),
+    nvdaOpenAllowCellSurvivalFallback: env.NVDA_OPEN_ALLOW_CELL_SURVIVAL_FALLBACK === 'true',
     nvdaOpenEnableMeanReversion: env.NVDA_OPEN_ENABLE_MEAN_REVERSION === 'true',
+    nvdaOpenTradingEnabled: env.NVDA_OPEN_TRADING_ENABLED === 'true',
     minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
     probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
@@ -72,7 +78,7 @@ export function loadConfig(env = process.env) {
     maxSameRangeExposure: number(env, 'MAX_SAME_RANGE_EXPOSURE_USDG', 0),
     maxSameRangeExposureFraction: number(env, 'MAX_SAME_RANGE_EXPOSURE_FRACTION', 0),
     entryMinSeconds: number(env, 'ENTRY_MIN_SECONDS', 45),
-    entryMaxSeconds: number(env, 'ENTRY_MAX_SECONDS', 180),
+    entryMaxSeconds: number(env, 'ENTRY_MAX_SECONDS', 600),
     maxDailyStake: number(env, 'MAX_DAILY_STAKE_USDG', 100),
     maxDailyStakeFraction: number(env, 'MAX_DAILY_STAKE_FRACTION', 0),
     maxDailyLoss: number(env, 'MAX_DAILY_LOSS_USDG', 30),
@@ -144,6 +150,15 @@ export function loadConfig(env = process.env) {
   if (config.btcMaxContractionSpread <= 0 || config.btcMinPriorSpread < 0
     || config.btcContractionRatio < 1 || config.btcMaxContractionDrift <= 0) {
     throw new Error('BTC contraction thresholds are invalid');
+  }
+  if (config.nvdaClosedMaxSpread <= 0) {
+    throw new Error('NVDA_CLOSED_MAX_SPREAD must be positive');
+  }
+  if (config.nvdaClosedMinCellEdgeFraction < 0 || config.nvdaClosedMinCellEdgeFraction >= 0.5) {
+    throw new Error('NVDA_CLOSED_MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');
+  }
+  if (config.nvdaClosedEntryMinSeconds >= config.nvdaClosedEntryMaxSeconds) {
+    throw new Error('NVDA_CLOSED_ENTRY_MIN_SECONDS must be lower than NVDA_CLOSED_ENTRY_MAX_SECONDS');
   }
   if (config.btcMinCellEdgeFraction < 0 || config.btcMinCellEdgeFraction >= 0.5) {
     throw new Error('BTC_MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');

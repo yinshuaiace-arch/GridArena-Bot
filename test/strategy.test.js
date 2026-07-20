@@ -215,14 +215,18 @@ test('uses the opening buffer while preserving the existing closed-session strat
   const market = { asset: 'nvda', roundId: 'nvda-session', price: 202.25, multiplier: 2,
     secondsToClose: 150, timestamp, sessionPhase: 'opening' };
   const openSignal = { type: 'vwap_pullback', targetPrice: 202.3, confidence: 0.7 };
-  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenMinMultiplier: 1.2,
-    nvdaOpenMinExpectedEdge: 0.12 };
+  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenTradingEnabled: true,
+    nvdaOpenMinMultiplier: 1.2, nvdaOpenMinExpectedEdge: 0.12 };
   assert.equal(evaluateSignal({ market, prices, state, config: sessionConfig }).reason,
     'nvda_opening_buffer');
   assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'closed' }, prices, state,
     config: sessionConfig }).ok, true);
   assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core', openSignal }, prices, state,
     config: sessionConfig }).ok, true);
+  assert.equal(evaluateSignal({
+    market: { ...market, sessionPhase: 'core', openSignal }, prices, state,
+    config: { ...sessionConfig, nvdaOpenTradingEnabled: false }
+  }).reason, 'nvda_open_trading_disabled');
 });
 
 test('halves NVDA Kelly sizing during early and closing volatility windows', () => {
@@ -234,6 +238,7 @@ test('halves NVDA Kelly sizing during early and closing volatility windows', () 
     secondsToClose: 150, timestamp, sessionPhase: 'early',
     openSignal: { type: 'opening_range_breakout', targetPrice: 202.3, confidence: 0.8 } };
   const sessionConfig = { ...config, dynamicPositionSizing: true, nvdaSessionStrategy: true,
+    nvdaOpenTradingEnabled: true,
     minStabilitySamples: 5, maxPriceChange: 1, maxDailyStake: 0,
     maxSameRangeExposureFraction: 0.3, highEdgeThreshold: 0.35, highEdgeKellyBoost: 1.15,
     nvdaEarlyKellyMultiplier: 0.5, nvdaEarlyEdgePremium: 0.1,
@@ -281,7 +286,8 @@ test('falls back to cell survival during RTH when no open signal exists', () => 
   const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
   const market = { asset: 'nvda', roundId: 'nvda-fallback', price: 202.25, multiplier: 2,
     secondsToClose: 150, timestamp, sessionPhase: 'core' };
-  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenAllowCellSurvivalFallback: true,
+  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenTradingEnabled: true,
+    nvdaOpenAllowCellSurvivalFallback: true,
     nvdaOpenMinMultiplier: 1.2, nvdaOpenMinExpectedEdge: 0.12, minExpectedEdge: 0.05 };
   const allowed = evaluateSignal({ market, prices, state, config: sessionConfig });
   assert.equal(allowed.ok, true);

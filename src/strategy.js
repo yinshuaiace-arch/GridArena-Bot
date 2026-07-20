@@ -91,10 +91,14 @@ export function evaluateSignal({ market, prices, state, config }) {
   const isNvda = asset === 'nvda' || asset === 'nvidia';
   const isNvdaSession = isNvda && config.nvdaSessionStrategy
     && market.sessionPhase && market.sessionPhase !== 'closed';
-  const allowOpenFallback = config.nvdaOpenAllowCellSurvivalFallback !== false;
-  const useOpenSignal = isNvdaSession && Boolean(market.openSignal);
+  const openTradingEnabled = config.nvdaOpenTradingEnabled === true;
+  const allowOpenFallback = openTradingEnabled && config.nvdaOpenAllowCellSurvivalFallback === true;
+  const useOpenSignal = openTradingEnabled && isNvdaSession && Boolean(market.openSignal);
   if (isNvda && config.nvdaSessionStrategy) {
     if (market.sessionPhase === 'opening') return { ok: false, reason: 'nvda_opening_buffer' };
+  }
+  if (isNvdaSession && !openTradingEnabled) {
+    return { ok: false, reason: 'nvda_open_trading_disabled' };
   }
   if (isNvdaSession && !market.openSignal && !allowOpenFallback) {
     return { ok: false, reason: 'no_nvda_open_signal' };
@@ -107,6 +111,11 @@ export function evaluateSignal({ market, prices, state, config }) {
     return { ok: false, reason: 'range_loss_cooldown' };
   }
   if (metrics.edgeFraction < config.minCellEdgeFraction) return { ok: false, reason: 'price_near_cell_edge' };
+  const isNvdaClosed = isNvda && config.nvdaSessionStrategy && market.sessionPhase === 'closed';
+  if (isNvdaClosed) {
+    const closedMinEdge = Number(config.nvdaClosedMinCellEdgeFraction ?? config.minCellEdgeFraction ?? 0.15);
+    if (metrics.edgeFraction < closedMinEdge) return { ok: false, reason: 'price_near_cell_edge' };
+  }
   const localOpenPositions = state.positions.filter(position => position.status === 'open').length;
   const openPositions = Math.max(state.remoteOpenPositions || 0, localOpenPositions);
   if (openPositions >= config.maxOpenPositions) {
@@ -117,14 +126,23 @@ export function evaluateSignal({ market, prices, state, config }) {
     .filter(position => position.status === 'open' && position.asset === market.asset
       && position.range?.lower === metrics.range.lower && position.range?.upper === metrics.range.upper)
     .reduce((sum, position) => sum + Number(position.amount || 0), 0);
-  if (market.secondsToClose < config.entryMinSeconds || market.secondsToClose > config.entryMaxSeconds) {
+  const entryMin = isNvdaClosed
+    ? Number(config.nvdaClosedEntryMinSeconds ?? config.entryMinSeconds)
+    : config.entryMinSeconds;
+  const entryMax = isNvdaClosed
+    ? Number(config.nvdaClosedEntryMaxSeconds ?? config.entryMaxSeconds)
+    : config.entryMaxSeconds;
+  if (market.secondsToClose < entryMin || market.secondsToClose > entryMax) {
     return { ok: false, reason: 'outside_entry_window' };
   }
   const cutoff = market.timestamp - config.stabilitySeconds * 1000;
   const recent = prices.filter(sample => sample.timestamp >= cutoff);
   if (recent.length < config.minStabilitySamples) return { ok: false, reason: 'insufficient_price_history' };
   const spread = Math.max(...recent.map(x => x.price)) - Math.min(...recent.map(x => x.price));
-  if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
+  const maxSpread = isNvdaClosed
+    ? Number(config.nvdaClosedMaxSpread ?? config.maxPriceChange)
+    : config.maxPriceChange;
+  if (spread > maxSpread) return { ok: false, reason: 'price_unstable' };
   const bankroll = Number(state.availableBalance || config.paperBankroll || config.amount);
   const regime = classifyRegime(recent, market, config);
   if (!useOpenSignal && regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
@@ -133,19 +151,18 @@ export function evaluateSignal({ market, prices, state, config }) {
     && Math.sign(regime.driftPerSecond) === Math.sign(market.price - cellCenter);
   if (!useOpenSignal && trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
 
-  const volatilityRatio = config.maxPriceChange > 0 ? Math.min(1, spread / config.maxPriceChange) : 0;
+  const volatilityRatio = maxSpread > 0 ? Math.min(1, spread / maxSpread) : 0;
   const requiredMultiplier = (useOpenSignal ? config.nvdaOpenMinMultiplier : config.minMultiplier)
     + (1 - metrics.centerScore) * config.multiplierEdgePenalty
     + volatilityRatio * config.multiplierVolatilityPenalty;
   const probability = useOpenSignal ? market.openSignal.confidence
     : estimateCellProbability({ market, metrics, regime, config });
-  const isNvdaClosed = isNvda && config.nvdaSessionStrategy && market.sessionPhase === 'closed';
   const sessionKellyMultiplier = isNvda && market.sessionPhase === 'early'
     ? Number(config.nvdaEarlyKellyMultiplier ?? 0.5)
     : isNvda && market.sessionPhase === 'closing'
       ? Number(config.nvdaClosingKellyMultiplier ?? 0.5)
       : isNvdaClosed
-        ? Number(config.nvdaClosedKellyMultiplier ?? 0.5)
+        ? Number(config.nvdaClosedKellyMultiplier ?? 0.75)
         : isNvdaSession && market.sessionPhase === 'core'
           ? Number(config.nvdaCoreKellyMultiplier ?? 1)
           : 1;
@@ -154,7 +171,7 @@ export function evaluateSignal({ market, prices, state, config }) {
     : isNvda && market.sessionPhase === 'closing'
       ? Number(config.nvdaClosingEdgePremium ?? 0.08)
       : isNvdaClosed
-        ? Number(config.nvdaClosedEdgePremium ?? 0.05) : 0;
+        ? Number(config.nvdaClosedEdgePremium ?? 0.08) : 0;
   let amount = config.amount;
   let multiplier = quoteMultiplier(market, amount);
   let effectiveKellyScale = config.kellyScale;
