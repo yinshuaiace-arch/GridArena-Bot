@@ -152,7 +152,9 @@ export class LiveMarket {
     const now = Date.now();
     const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
     const openSignal = sessionPhase && sessionPhase !== 'closed'
-      ? selectNvdaOpenSignal(nvdaMetrics, this.asset.step) : null;
+      ? selectNvdaOpenSignal(nvdaMetrics, this.asset.step, {
+        enableMeanReversion: this.config.nvdaOpenEnableMeanReversion === true
+      }) : null;
     const rowIndex = Math.floor((openSignal?.targetPrice || price) / this.asset.step);
     const columns = Array.from({ length: this.config.lookaheadRounds + 1 }, (_, offset) => timing.column + BigInt(offset));
     const closeSecondsList = columns.map(column => timing.sessionStart + (column + 1n) * 300n);

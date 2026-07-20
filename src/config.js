@@ -10,6 +10,7 @@ export function loadConfig(env = process.env) {
 
   const config = {
     mode,
+    tradingEnabled: env.TRADING_ENABLED !== 'false',
     apiBase: env.GRIDARENA_API_BASE || 'https://api-server-production-1dbf.up.railway.app',
     gridWs: env.GRIDARENA_GRID_WS || 'wss://grid-live-weights-production.up.railway.app/ws/v1/app',
     rpcUrl: env.RPC_URL || 'https://rpc.testnet.chain.robinhood.com',
@@ -21,23 +22,46 @@ export function loadConfig(env = process.env) {
     dynamicPositionSizing: env.DYNAMIC_POSITION_SIZING === 'true',
     paperBankroll: number(env, 'PAPER_BANKROLL_USDG', 1000),
     minTradeAmount: number(env, 'MIN_TRADE_AMOUNT_USDG', 9.99),
+    maxTradeAmount: number(env, 'MAX_TRADE_AMOUNT_USDG', 0),
     kellyScale: number(env, 'KELLY_SCALE', 0.25),
     maxBankrollFraction: number(env, 'MAX_BANKROLL_FRACTION', 0.15),
     btcTrendKellyScale: number(env, 'BTC_TREND_KELLY_SCALE', 0.12),
     btcMaxBankrollFraction: number(env, 'BTC_MAX_BANKROLL_FRACTION', 0.12),
     btcMaxSameRangeExposureFraction: number(env, 'BTC_MAX_SAME_RANGE_EXPOSURE_FRACTION', 0.15),
+    btcStrategy: env.BTC_STRATEGY || 'vol_contraction_v2',
+    btcKellyScale: number(env, 'BTC_KELLY_SCALE', 0.10),
+    btcMaxTradeAmount: number(env, 'BTC_MAX_TRADE_AMOUNT_USDG', 50),
+    btcMinMultiplier: number(env, 'BTC_MIN_MULTIPLIER', 1.8),
+    btcMinExpectedEdge: number(env, 'BTC_MIN_EXPECTED_EDGE', 0.12),
+    btcProbabilityCeiling: number(env, 'BTC_PROBABILITY_CEILING', 0.65),
+    btcEntryMinSeconds: number(env, 'BTC_ENTRY_MIN_SECONDS', 240),
+    btcEntryMaxSeconds: number(env, 'BTC_ENTRY_MAX_SECONDS', 720),
+    btcContractionWindowSeconds: number(env, 'BTC_CONTRACTION_WINDOW_SECONDS', 180),
+    btcPriorWindowSeconds: number(env, 'BTC_PRIOR_WINDOW_SECONDS', 180),
+    btcMinContractionSamples: number(env, 'BTC_MIN_CONTRACTION_SAMPLES', 4),
+    btcMaxContractionSpread: number(env, 'BTC_MAX_CONTRACTION_SPREAD', 50),
+    btcMinPriorSpread: number(env, 'BTC_MIN_PRIOR_SPREAD', 60),
+    btcContractionRatio: number(env, 'BTC_CONTRACTION_RATIO', 1.25),
+    btcMaxContractionDrift: number(env, 'BTC_MAX_CONTRACTION_DRIFT', 25),
+    btcMinCellEdgeFraction: number(env, 'BTC_MIN_CELL_EDGE_FRACTION', 0.20),
+    btcUtcHourBlacklist: env.BTC_UTC_HOUR_BLACKLIST || '13,14,15',
     recoveryKellyMultiplier: number(env, 'RECOVERY_KELLY_MULTIPLIER', 0.4),
     highEdgeThreshold: number(env, 'HIGH_EDGE_THRESHOLD', 0.35),
     highEdgeKellyBoost: number(env, 'HIGH_EDGE_KELLY_BOOST', 1.15),
     nvdaSessionStrategy: env.NVDA_SESSION_STRATEGY === 'true',
     nvdaEarlyKellyMultiplier: number(env, 'NVDA_EARLY_KELLY_MULTIPLIER', 0.5),
     nvdaClosingKellyMultiplier: number(env, 'NVDA_CLOSING_KELLY_MULTIPLIER', 0.5),
+    nvdaClosedKellyMultiplier: number(env, 'NVDA_CLOSED_KELLY_MULTIPLIER', 0.5),
+    nvdaCoreKellyMultiplier: number(env, 'NVDA_CORE_KELLY_MULTIPLIER', 1.15),
     nvdaEarlyEdgePremium: number(env, 'NVDA_EARLY_EDGE_PREMIUM', 0.10),
     nvdaClosingEdgePremium: number(env, 'NVDA_CLOSING_EDGE_PREMIUM', 0.08),
+    nvdaClosedEdgePremium: number(env, 'NVDA_CLOSED_EDGE_PREMIUM', 0.05),
     nvdaOpenKellyScale: number(env, 'NVDA_OPEN_KELLY_SCALE', 0.25),
     nvdaOpenMaxBankrollFraction: number(env, 'NVDA_OPEN_MAX_BANKROLL_FRACTION', 0.15),
     nvdaOpenMinExpectedEdge: number(env, 'NVDA_OPEN_MIN_EXPECTED_EDGE', 0.12),
     nvdaOpenMinMultiplier: number(env, 'NVDA_OPEN_MIN_MULTIPLIER', 1.2),
+    nvdaOpenAllowCellSurvivalFallback: env.NVDA_OPEN_ALLOW_CELL_SURVIVAL_FALLBACK !== 'false',
+    nvdaOpenEnableMeanReversion: env.NVDA_OPEN_ENABLE_MEAN_REVERSION === 'true',
     minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
     probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
@@ -82,22 +106,57 @@ export function loadConfig(env = process.env) {
   if (config.minTradeAmount <= 0 || config.paperBankroll <= 0) {
     throw new Error('MIN_TRADE_AMOUNT_USDG and PAPER_BANKROLL_USDG must be positive');
   }
+  if (config.maxTradeAmount < 0) {
+    throw new Error('MAX_TRADE_AMOUNT_USDG must not be negative');
+  }
+  if (config.maxTradeAmount > 0 && config.maxTradeAmount < config.minTradeAmount) {
+    throw new Error('MAX_TRADE_AMOUNT_USDG must be 0 or at least MIN_TRADE_AMOUNT_USDG');
+  }
   for (const [name, value] of [
     ['KELLY_SCALE', config.kellyScale],
     ['MAX_BANKROLL_FRACTION', config.maxBankrollFraction],
     ['BTC_TREND_KELLY_SCALE', config.btcTrendKellyScale],
     ['BTC_MAX_BANKROLL_FRACTION', config.btcMaxBankrollFraction],
+    ['BTC_KELLY_SCALE', config.btcKellyScale],
+    ['BTC_PROBABILITY_CEILING', config.btcProbabilityCeiling],
     ['RECOVERY_KELLY_MULTIPLIER', config.recoveryKellyMultiplier],
     ['NVDA_EARLY_KELLY_MULTIPLIER', config.nvdaEarlyKellyMultiplier],
     ['NVDA_CLOSING_KELLY_MULTIPLIER', config.nvdaClosingKellyMultiplier],
+    ['NVDA_CLOSED_KELLY_MULTIPLIER', config.nvdaClosedKellyMultiplier],
     ['NVDA_OPEN_KELLY_SCALE', config.nvdaOpenKellyScale],
     ['NVDA_OPEN_MAX_BANKROLL_FRACTION', config.nvdaOpenMaxBankrollFraction],
     ['PROBABILITY_CEILING', config.probabilityCeiling]
   ]) {
     if (value <= 0 || value > 1) throw new Error(`${name} must be greater than 0 and at most 1`);
   }
+  if (!['vol_contraction_v2', 'legacy'].includes(config.btcStrategy)) {
+    throw new Error('BTC_STRATEGY must be vol_contraction_v2 or legacy');
+  }
+  if (config.btcMinMultiplier <= 1) throw new Error('BTC_MIN_MULTIPLIER must exceed 1');
+  if (config.btcMinExpectedEdge < 0) throw new Error('BTC_MIN_EXPECTED_EDGE must not be negative');
+  if (config.btcMaxTradeAmount < 0) throw new Error('BTC_MAX_TRADE_AMOUNT_USDG must not be negative');
+  if (config.btcEntryMinSeconds >= config.btcEntryMaxSeconds) {
+    throw new Error('BTC_ENTRY_MIN_SECONDS must be lower than BTC_ENTRY_MAX_SECONDS');
+  }
+  if (config.btcContractionWindowSeconds < 30 || config.btcPriorWindowSeconds < 30) {
+    throw new Error('BTC contraction windows must be at least 30 seconds');
+  }
+  if (config.btcMaxContractionSpread <= 0 || config.btcMinPriorSpread < 0
+    || config.btcContractionRatio < 1 || config.btcMaxContractionDrift <= 0) {
+    throw new Error('BTC contraction thresholds are invalid');
+  }
+  if (config.btcMinCellEdgeFraction < 0 || config.btcMinCellEdgeFraction >= 0.5) {
+    throw new Error('BTC_MIN_CELL_EDGE_FRACTION must be from 0 up to, but not including, 0.5');
+  }
+  if (!Number.isInteger(config.btcMinContractionSamples) || config.btcMinContractionSamples < 2) {
+    throw new Error('BTC_MIN_CONTRACTION_SAMPLES must be an integer of at least 2');
+  }
+  if (config.nvdaCoreKellyMultiplier <= 0 || config.nvdaCoreKellyMultiplier > 1.5) {
+    throw new Error('NVDA_CORE_KELLY_MULTIPLIER must be greater than 0 and at most 1.5');
+  }
   if (config.minExpectedEdge < 0 || config.nvdaOpenMinExpectedEdge < 0
-    || config.nvdaEarlyEdgePremium < 0 || config.nvdaClosingEdgePremium < 0) {
+    || config.nvdaEarlyEdgePremium < 0 || config.nvdaClosingEdgePremium < 0
+    || config.nvdaClosedEdgePremium < 0) {
     throw new Error('Expected-edge limits must not be negative');
   }
   if (config.nvdaOpenMinMultiplier <= 1) throw new Error('NVDA_OPEN_MIN_MULTIPLIER must exceed 1');

@@ -11,6 +11,15 @@ const ema = (values, period) => {
   return values.reduce((average, item, index) => index ? item * alpha + average * (1 - alpha) : item, 0);
 };
 
+/** Conservative priors ranked by structural quality (not raw historical fit). */
+export const NVDA_OPEN_SIGNAL_PRIORS = {
+  opening_range_breakout: 0.74,
+  opening_range_breakdown: 0.74,
+  vwap_pullback: 0.68,
+  trend_continuation: 0.62,
+  low_volume_mean_reversion: 0.55
+};
+
 export function summarizeNvdaCandles(candles) {
   const normalized = candles.map(candle => ({
     timestamp: value(candle, 'closeTime', 'timestamp', 'time'),
@@ -61,33 +70,33 @@ export function summarizeNvdaCandles(candles) {
   };
 }
 
-export function selectNvdaOpenSignal(metrics, gridWidth = 0.5) {
+export function selectNvdaOpenSignal(metrics, gridWidth = 0.5, options = {}) {
   if (!metrics) return null;
+  const enableMeanReversion = options.enableMeanReversion === true;
   const { price, vwap, atr, emaFast, emaSlow, openingHigh, openingLow, volumeRatio } = metrics;
   const trend = emaFast - emaSlow;
   const breakoutBuffer = Math.max(0.02, atr * 0.08);
   let type;
   let direction;
-  let strength;
   if (price > openingHigh + breakoutBuffer && price > vwap && trend > 0 && volumeRatio >= 1.1) {
-    type = 'opening_range_breakout'; direction = 1; strength = 0.78;
+    type = 'opening_range_breakout'; direction = 1;
   } else if (price < openingLow - breakoutBuffer && price < vwap && trend < 0 && volumeRatio >= 1.1) {
-    type = 'opening_range_breakdown'; direction = -1; strength = 0.78;
+    type = 'opening_range_breakdown'; direction = -1;
   } else if (Math.abs(price - vwap) <= Math.max(gridWidth * 0.35, atr * 0.3) && Math.abs(trend) > atr * 0.05) {
-    type = 'vwap_pullback'; direction = Math.sign(trend); strength = 0.7;
+    type = 'vwap_pullback'; direction = Math.sign(trend);
   } else if (Math.sign(price - vwap) === Math.sign(trend) && Math.abs(trend) > atr * 0.08
     && volumeRatio >= 0.8) {
-    type = 'trend_continuation'; direction = Math.sign(trend); strength = 0.66;
-  } else if (Math.abs(price - vwap) > atr && volumeRatio < 0.9) {
-    type = 'low_volume_mean_reversion'; direction = Math.sign(vwap - price); strength = 0.6;
+    type = 'trend_continuation'; direction = Math.sign(trend);
+  } else if (enableMeanReversion && Math.abs(price - vwap) > atr && volumeRatio < 0.9) {
+    type = 'low_volume_mean_reversion'; direction = Math.sign(vwap - price);
   } else {
     return null;
   }
+  const strength = NVDA_OPEN_SIGNAL_PRIORS[type] ?? 0.6;
   const projectedMove = Math.min(gridWidth * 0.45, atr * (type.startsWith('opening_range') ? 0.7 : 0.4));
   const targetPrice = price + direction * projectedMove;
-  const confirmations = Number(price > vwap) === Number(direction > 0)
-    ? 1 : 0;
-  const confidence = Math.min(0.86, strength + confirmations * 0.04
-    + Math.min(0.04, Math.max(0, volumeRatio - 1) * 0.04));
-  return { type, direction, targetPrice, confidence, volumeRatio, vwap, atr };
+  const confirmations = Number(price > vwap) === Number(direction > 0) ? 1 : 0;
+  const confidence = Math.min(0.82, strength + confirmations * 0.03
+    + Math.min(0.03, Math.max(0, volumeRatio - 1) * 0.03));
+  return { type, direction, targetPrice, confidence, volumeRatio, vwap, atr, prior: strength };
 }

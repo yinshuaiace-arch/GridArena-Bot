@@ -39,6 +39,18 @@ test('blocks a repeatedly losing range and clears recovery mode after a win', ()
   assert.equal(state.rangeLosses['btc:64300:64400'], undefined);
 });
 
+test('can cool down a range after the first loss', () => {
+  const now = 20_000;
+  const config = { rangeMaxConsecutiveLosses: 1, rangeLossCooldownSeconds: 7200 };
+  const range = { lower: 203.5, upper: 204 };
+  const state = { dailyPnl: 0, consecutiveLosses: 0, positions: [
+    { id: 'loss-1', asset: 'nvda', range, amount: 100, status: 'open' }
+  ] };
+  recordSettlement(state, 'loss-1', 0, config, now);
+  assert.equal(state.rangeLosses['nvda:203.5:204'].consecutiveLosses, 1);
+  assert.equal(state.rangeLosses['nvda:203.5:204'].blockedUntil, now + 7_200_000);
+});
+
 test('computes wallet-wide daily net PnL across BTC and NVDA', () => {
   const positions = [
     { asset: 'nvda', status: 'won', amount: 339.389, payout: 1307.279, createdAt: '2026-07-19T10:00:00Z' },

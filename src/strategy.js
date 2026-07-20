@@ -1,3 +1,5 @@
+import { evaluateBtcVolContractionV2 } from './btc-vol-contraction.js';
+
 export function priceRange(price, width = 0.5) {
   const lower = Math.floor((price + Number.EPSILON) / width) * width;
   return { lower: Number(lower.toFixed(8)), upper: Number((lower + width).toFixed(8)) };
@@ -77,19 +79,27 @@ export function fullKellyFraction(probability, multiplier) {
 }
 
 export function evaluateSignal({ market, prices, state, config }) {
+  if (config.tradingEnabled === false) return { ok: false, reason: 'trading_disabled' };
   if (!market?.roundId || !Number.isFinite(market.price)) return { ok: false, reason: 'invalid_market' };
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
   const asset = String(market.asset || '').toLowerCase();
   const isBitcoin = asset === 'btc' || asset === 'bitcoin';
+  if (isBitcoin && (config.btcStrategy || 'vol_contraction_v2') === 'vol_contraction_v2') {
+    return evaluateBtcVolContractionV2({ market, prices, state, config });
+  }
   const isNvda = asset === 'nvda' || asset === 'nvidia';
-  const isNvdaOpen = isNvda && config.nvdaSessionStrategy
+  const isNvdaSession = isNvda && config.nvdaSessionStrategy
     && market.sessionPhase && market.sessionPhase !== 'closed';
+  const allowOpenFallback = config.nvdaOpenAllowCellSurvivalFallback !== false;
+  const useOpenSignal = isNvdaSession && Boolean(market.openSignal);
   if (isNvda && config.nvdaSessionStrategy) {
     if (market.sessionPhase === 'opening') return { ok: false, reason: 'nvda_opening_buffer' };
   }
-  if (isNvdaOpen && !market.openSignal) return { ok: false, reason: 'no_nvda_open_signal' };
-  const signalPrice = isNvdaOpen ? market.openSignal.targetPrice : market.price;
+  if (isNvdaSession && !market.openSignal && !allowOpenFallback) {
+    return { ok: false, reason: 'no_nvda_open_signal' };
+  }
+  const signalPrice = useOpenSignal ? market.openSignal.targetPrice : market.price;
   const metrics = cellMetrics(signalPrice, market.gridWidth || 0.5);
   const rangeKey = `${market.asset}:${metrics.range.lower}:${metrics.range.upper}`;
   const rangeRisk = state.rangeLosses?.[rangeKey];
@@ -117,38 +127,47 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
   const bankroll = Number(state.availableBalance || config.paperBankroll || config.amount);
   const regime = classifyRegime(recent, market, config);
-  if (!isNvdaOpen && regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
+  if (!useOpenSignal && regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
   const cellCenter = (metrics.range.lower + metrics.range.upper) / 2;
   const trendingAway = regime.type === 'trending'
     && Math.sign(regime.driftPerSecond) === Math.sign(market.price - cellCenter);
-  if (!isNvdaOpen && trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
+  if (!useOpenSignal && trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
 
   const volatilityRatio = config.maxPriceChange > 0 ? Math.min(1, spread / config.maxPriceChange) : 0;
-  const requiredMultiplier = (isNvdaOpen ? config.nvdaOpenMinMultiplier : config.minMultiplier)
+  const requiredMultiplier = (useOpenSignal ? config.nvdaOpenMinMultiplier : config.minMultiplier)
     + (1 - metrics.centerScore) * config.multiplierEdgePenalty
     + volatilityRatio * config.multiplierVolatilityPenalty;
-  const probability = isNvdaOpen ? market.openSignal.confidence
+  const probability = useOpenSignal ? market.openSignal.confidence
     : estimateCellProbability({ market, metrics, regime, config });
+  const isNvdaClosed = isNvda && config.nvdaSessionStrategy && market.sessionPhase === 'closed';
   const sessionKellyMultiplier = isNvda && market.sessionPhase === 'early'
     ? Number(config.nvdaEarlyKellyMultiplier ?? 0.5)
     : isNvda && market.sessionPhase === 'closing'
-      ? Number(config.nvdaClosingKellyMultiplier ?? 0.5) : 1;
+      ? Number(config.nvdaClosingKellyMultiplier ?? 0.5)
+      : isNvdaClosed
+        ? Number(config.nvdaClosedKellyMultiplier ?? 0.5)
+        : isNvdaSession && market.sessionPhase === 'core'
+          ? Number(config.nvdaCoreKellyMultiplier ?? 1)
+          : 1;
   const sessionEdgePremium = isNvda && market.sessionPhase === 'early'
     ? Number(config.nvdaEarlyEdgePremium ?? 0.10)
     : isNvda && market.sessionPhase === 'closing'
-      ? Number(config.nvdaClosingEdgePremium ?? 0.08) : 0;
+      ? Number(config.nvdaClosingEdgePremium ?? 0.08)
+      : isNvdaClosed
+        ? Number(config.nvdaClosedEdgePremium ?? 0.05) : 0;
   let amount = config.amount;
   let multiplier = quoteMultiplier(market, amount);
   let effectiveKellyScale = config.kellyScale;
+  const tradeCap = Number(config.maxTradeAmount || 0);
   if (config.dynamicPositionSizing) {
-    const maxBankrollFraction = isNvdaOpen ? config.nvdaOpenMaxBankrollFraction : isBitcoin
+    const maxBankrollFraction = useOpenSignal ? config.nvdaOpenMaxBankrollFraction : isBitcoin
       ? Math.min(config.maxBankrollFraction, Number(config.btcMaxBankrollFraction ?? 0.12))
       : config.maxBankrollFraction;
     const sameRangeFraction = isBitcoin
       ? Math.min(config.maxSameRangeExposureFraction || Infinity,
         Number(config.btcMaxSameRangeExposureFraction ?? 0.15))
       : config.maxSameRangeExposureFraction;
-    const regimeKellyScale = isNvdaOpen ? config.nvdaOpenKellyScale
+    const regimeKellyScale = useOpenSignal ? config.nvdaOpenKellyScale
       : isBitcoin && regime.type === 'trending'
       ? Math.min(config.kellyScale, Number(config.btcTrendKellyScale ?? 0.12))
       : config.kellyScale;
@@ -161,8 +180,10 @@ export function evaluateSignal({ market, prices, state, config }) {
     const dailyStakeLimit = minimumPositive(config.maxDailyStake, bankroll * config.maxDailyStakeFraction);
     const rangeLimit = minimumPositive(config.maxSameRangeExposure,
       bankroll * sameRangeFraction);
+    const absoluteCap = tradeCap > 0 ? tradeCap : Infinity;
     const riskCapacity = Math.max(0, Math.min(
       bankroll,
+      absoluteCap,
       dailyStakeLimit - state.dailyStake,
       rangeLimit - sameRangeExposure
     ));
@@ -175,6 +196,10 @@ export function evaluateSignal({ market, prices, state, config }) {
     amount = Number(Math.floor(amount * 1e6) / 1e6);
     if (amount + 1e-9 < config.minTradeAmount) return { ok: false, reason: 'kelly_below_minimum' };
   } else {
+    if (tradeCap > 0 && amount > tradeCap) {
+      amount = tradeCap;
+      multiplier = quoteMultiplier(market, amount);
+    }
     if (config.maxDailyStake > 0 && state.dailyStake + amount > config.maxDailyStake) {
       return { ok: false, reason: 'daily_stake_limit' };
     }
@@ -184,7 +209,7 @@ export function evaluateSignal({ market, prices, state, config }) {
   }
   if (multiplier < requiredMultiplier) return { ok: false, reason: 'multiplier_too_low' };
   const expectedEdge = probability * multiplier - 1;
-  const minimumExpectedEdge = isNvdaOpen ? config.nvdaOpenMinExpectedEdge : config.minExpectedEdge;
+  const minimumExpectedEdge = useOpenSignal ? config.nvdaOpenMinExpectedEdge : config.minExpectedEdge;
   if (expectedEdge < minimumExpectedEdge + sessionEdgePremium) {
     return { ok: false, reason: 'expected_edge_too_low' };
   }
@@ -206,8 +231,9 @@ export function evaluateSignal({ market, prices, state, config }) {
       kellyScale: Number(effectiveKellyScale.toFixed(6)),
       recoveryMode: Boolean(state.recoveryMode),
       sessionPhase: market.sessionPhase || null,
-      signalType: market.openSignal?.type || 'cell_survival',
-      strategyProfile: isNvdaOpen ? 'nvda_open_session' : 'cell_survival',
+      signalType: useOpenSignal ? market.openSignal.type : 'cell_survival',
+      strategyProfile: useOpenSignal ? 'nvda_open_session'
+        : isNvdaSession ? 'nvda_open_cell_survival' : 'cell_survival',
       targetPrice: Number(signalPrice.toFixed(6)),
       regime: regime.type,
       cellEdgeFraction: Number(metrics.edgeFraction.toFixed(6)),

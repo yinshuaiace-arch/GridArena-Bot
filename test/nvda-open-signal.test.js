@@ -10,7 +10,7 @@ test('detects a volume-confirmed opening range breakout', () => {
   assert.equal(signal.type, 'opening_range_breakout');
   assert.equal(signal.direction, 1);
   assert.ok(signal.targetPrice > 206.2);
-  assert.ok(signal.confidence >= 0.82);
+  assert.ok(signal.confidence >= 0.78);
 });
 
 test('detects a VWAP pullback in an established trend', () => {
@@ -20,6 +20,17 @@ test('detects a VWAP pullback in an established trend', () => {
   });
   assert.equal(signal.type, 'vwap_pullback');
   assert.equal(signal.direction, 1);
+});
+
+test('disables low-volume mean reversion by default', () => {
+  const metrics = {
+    price: 204, vwap: 205.5, atr: 0.5, emaFast: 204.9, emaSlow: 205,
+    openingHigh: 206, openingLow: 204.8, volumeRatio: 0.5
+  };
+  assert.equal(selectNvdaOpenSignal(metrics), null);
+  const enabled = selectNvdaOpenSignal(metrics, 0.5, { enableMeanReversion: true });
+  assert.equal(enabled.type, 'low_volume_mean_reversion');
+  assert.ok(enabled.confidence < 0.62);
 });
 
 test('summarizes regular-session candles into VWAP and trend metrics', () => {

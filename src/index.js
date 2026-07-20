@@ -21,6 +21,9 @@ const log = (event, data = {}) => console.log(JSON.stringify({ time: new Date().
 
 async function tick() {
   const state = await store.load();
+  if (config.tradingEnabled === false) {
+    return log('skip', { reason: 'trading_disabled', asset: config.asset });
+  }
   state.availableBalance = await executor.availableBalance();
   if (config.mode === 'live') {
     const remote = await executor.positions();
@@ -58,7 +61,11 @@ async function tick() {
   for (const market of markets) market.timestamp ||= Date.now();
   const marketSample = markets[0];
   prices.push({ timestamp: marketSample.timestamp, price: marketSample.price });
-  const oldest = Date.now() - Math.max(config.stabilitySeconds * 2000, 300000);
+  const oldest = Date.now() - Math.max(
+    config.stabilitySeconds * 2000,
+    ((Number(config.btcContractionWindowSeconds || 0) + Number(config.btcPriorWindowSeconds || 0)) * 1000) || 0,
+    600000
+  );
   while (prices[0]?.timestamp < oldest) prices.shift();
 
   const evaluated = markets.map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));

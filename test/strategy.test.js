@@ -56,7 +56,7 @@ test('waits for the configured number of stability samples', () => {
     { timestamp: timestamp - 10000, price: 64549 },
     { timestamp, price: 64550 }
   ];
-  const btcConfig = { ...config, minStabilitySamples: 5, maxPriceChange: 15 };
+  const btcConfig = { ...config, btcStrategy: 'legacy', minStabilitySamples: 5, maxPriceChange: 15 };
   assert.equal(evaluateSignal({ market, prices, state, config: btcConfig }).reason, 'insufficient_price_history');
   assert.equal(evaluateSignal({ market, prices: [{ timestamp: timestamp - 40000, price: 64550 }, ...prices],
     state, config: btcConfig }).ok, true);
@@ -70,7 +70,7 @@ test('caps a high-edge BTC trade at the asset-specific bankroll limit', () => {
     timestamp: timestamp - (4 - index) * 10000, price: 64550
   }));
   const aggressiveConfig = {
-    ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
+    ...config, btcStrategy: 'legacy', dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
     minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.33, maxBankrollFraction: 0.2,
     maxDailyStake: 0, maxDailyStakeFraction: 0, maxDailyLoss: 0, maxDailyLossFraction: 0.3,
     maxSameRangeExposure: 0,
@@ -89,7 +89,7 @@ test('rejects low expected value even when the minimum multiplier passes', () =>
   const market = { asset: 'btc', roundId: 'btc-low-ev', price: 64550, gridWidth: 100, multiplier: 1.1,
     secondsToClose: 90, timestamp };
   const prices = [{ timestamp: timestamp - 50000, price: 64550 }, { timestamp, price: 64550 }];
-  const evConfig = { ...config, minMultiplier: 1, minExpectedEdge: 0.05, maxPriceChange: 15 };
+  const evConfig = { ...config, btcStrategy: 'legacy', minMultiplier: 1, minExpectedEdge: 0.05, maxPriceChange: 15 };
   assert.equal(evaluateSignal({ market, prices, state, config: evConfig }).reason, 'expected_edge_too_low');
 });
 
@@ -100,7 +100,7 @@ test('filters a strong BTC trend moving away from the current cell center', () =
   }));
   const market = { asset: 'btc', roundId: 'btc-trend', price: 64580, gridWidth: 100, multiplier: 2,
     secondsToClose: 90, timestamp };
-  const regimeConfig = { ...config, minStabilitySamples: 5, maxPriceChange: 100,
+  const regimeConfig = { ...config, btcStrategy: 'legacy', minStabilitySamples: 5, maxPriceChange: 100,
     maxRegimeVolatilityRatio: 0.9, maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3 };
   assert.equal(classifyRegime(prices, market, regimeConfig).type, 'trending');
   assert.equal(evaluateSignal({ market, prices, state, config: regimeConfig }).reason, 'trending_away_from_cell');
@@ -124,7 +124,7 @@ test('enforces the tighter BTC same-range exposure budget', () => {
     timestamp: timestamp - (4 - index) * 10000, price: 64550
   }));
   const budgetConfig = {
-    ...config, dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
+    ...config, btcStrategy: 'legacy', dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
     minExpectedEdge: 0.05, minMultiplier: 1.2, maxOpenPositions: 2,
     maxDailyStake: 0, maxDailyStakeFraction: 0, maxDailyLoss: 0, maxDailyLossFraction: 0.3,
     maxSameRangeExposure: 0, maxSameRangeExposureFraction: 0.3,
@@ -145,7 +145,7 @@ test('rejects a price range during its loss cooldown', () => {
   const blockedState = { ...state, rangeLosses: {
     'btc:64300:64400': { consecutiveLosses: 2, blockedUntil: timestamp + 1000 }
   } };
-  assert.equal(evaluateSignal({ market, prices: [], state: blockedState, config }).reason,
+  assert.equal(evaluateSignal({ market, prices: [], state: blockedState, config: { ...config, btcStrategy: 'legacy' } }).reason,
     'range_loss_cooldown');
 });
 
@@ -156,7 +156,7 @@ test('uses 40% Kelly sizing for the first trade after a cooldown', () => {
   const prices = Array.from({ length: 5 }, (_, index) => ({
     timestamp: timestamp - (4 - index) * 10000, price: 64550
   }));
-  const recoveryConfig = { ...config, dynamicPositionSizing: true, minStabilitySamples: 5,
+  const recoveryConfig = { ...config, btcStrategy: 'legacy', dynamicPositionSizing: true, minStabilitySamples: 5,
     maxPriceChange: 15, minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.33,
     maxBankrollFraction: 0.2, maxDailyStake: 0, maxSameRangeExposureFraction: 0.3,
     recoveryKellyMultiplier: 0.4 };
@@ -244,4 +244,51 @@ test('halves NVDA Kelly sizing during early and closing volatility windows', () 
   assert.equal(result.ok, true);
   assert.equal(result.order.sessionPhase, 'early');
   assert.equal(result.order.kellyScale, 0.14375);
+});
+
+test('honors an absolute max trade amount cap', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'btc', roundId: 'btc-cap', price: 64550, gridWidth: 100, multiplier: 2,
+    secondsToClose: 90, timestamp };
+  const prices = Array.from({ length: 5 }, (_, index) => ({
+    timestamp: timestamp - (4 - index) * 10000, price: 64550
+  }));
+  const cappedConfig = {
+    ...config, btcStrategy: 'legacy', dynamicPositionSizing: true, minStabilitySamples: 5, maxPriceChange: 15,
+    minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.33, maxBankrollFraction: 0.2,
+    maxTradeAmount: 50, maxDailyStake: 0, maxDailyStakeFraction: 0,
+    maxSameRangeExposureFraction: 0.3, maxRegimeVolatilityRatio: 0.9,
+    maxTrendEfficiency: 0.85, maxForecastMoveFraction: 0.3
+  };
+  const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 },
+    config: cappedConfig });
+  assert.equal(result.ok, true);
+  assert.equal(result.order.amount, 50);
+});
+
+test('rejects signals when trading is disabled', () => {
+  const timestamp = Date.now();
+  const market = { asset: 'nvda', roundId: 'disabled', price: 202.06, multiplier: 1.54,
+    secondsToClose: 90, timestamp };
+  const prices = [{ timestamp: timestamp - 55000, price: 202.05 }, { timestamp, price: 202.06 }];
+  assert.equal(evaluateSignal({
+    market, prices, state, config: { ...config, tradingEnabled: false }
+  }).reason, 'trading_disabled');
+});
+
+test('falls back to cell survival during RTH when no open signal exists', () => {
+  const timestamp = Date.now();
+  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
+  const market = { asset: 'nvda', roundId: 'nvda-fallback', price: 202.25, multiplier: 2,
+    secondsToClose: 150, timestamp, sessionPhase: 'core' };
+  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenAllowCellSurvivalFallback: true,
+    nvdaOpenMinMultiplier: 1.2, nvdaOpenMinExpectedEdge: 0.12, minExpectedEdge: 0.05 };
+  const allowed = evaluateSignal({ market, prices, state, config: sessionConfig });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.order.strategyProfile, 'nvda_open_cell_survival');
+  assert.equal(allowed.order.signalType, 'cell_survival');
+  assert.equal(evaluateSignal({
+    market, prices, state,
+    config: { ...sessionConfig, nvdaOpenAllowCellSurvivalFallback: false }
+  }).reason, 'no_nvda_open_signal');
 });
