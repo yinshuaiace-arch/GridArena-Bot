@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl } from '../src/risk.js';
+import {
+  recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
+} from '../src/risk.js';
 
 test('starts a persistent cooldown when the loss streak limit is reached', () => {
   const now = 1_000_000;
@@ -17,6 +19,24 @@ test('automatically resets the streak after cooldown expiry', () => {
   assert.deepEqual(result, { blocked: false, changed: true, resumed: true });
   assert.equal(state.consecutiveLosses, 0);
   assert.equal(state.lossStreakBlockedUntil, 0);
+  assert.equal(state.recoveryMode, true);
+});
+
+test('blocks a repeatedly losing range and clears recovery mode after a win', () => {
+  const now = 10_000;
+  const config = { rangeMaxConsecutiveLosses: 2, rangeLossCooldownSeconds: 7200 };
+  const range = { lower: 64300, upper: 64400 };
+  const state = { dailyPnl: 0, consecutiveLosses: 0, recoveryMode: true, positions: [
+    { id: 'loss-1', asset: 'btc', range, amount: 100, status: 'open' },
+    { id: 'loss-2', asset: 'btc', range, amount: 100, status: 'open' },
+    { id: 'win-1', asset: 'btc', range, amount: 100, status: 'open' }
+  ] };
+  recordSettlement(state, 'loss-1', 0, config, now);
+  recordSettlement(state, 'loss-2', 0, config, now);
+  assert.equal(state.rangeLosses['btc:64300:64400'].blockedUntil, now + 7_200_000);
+  recordSettlement(state, 'win-1', 150, config, now);
+  assert.equal(state.recoveryMode, false);
+  assert.equal(state.rangeLosses['btc:64300:64400'], undefined);
 });
 
 test('computes wallet-wide daily net PnL across BTC and NVDA', () => {

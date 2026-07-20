@@ -4,7 +4,9 @@ export function recordOpened(state, order, result) {
   state.positions.push({ ...order, ...result, status: 'open', openedAt: Date.now() });
 }
 
-export function recordSettlement(state, positionId, payout) {
+const rangeKey = position => `${position.asset}:${position.range?.lower}:${position.range?.upper}`;
+
+export function recordSettlement(state, positionId, payout, config = {}, now = Date.now()) {
   const position = state.positions.find(item => item.id === positionId || item.txHash === positionId);
   if (!position || position.status !== 'open') return false;
   position.payout = payout;
@@ -13,7 +15,20 @@ export function recordSettlement(state, positionId, payout) {
   position.settledAt = Date.now();
   state.dailyPnl = Number((state.dailyPnl + position.pnl).toFixed(6));
   state.consecutiveLosses = position.pnl < 0 ? state.consecutiveLosses + 1 : 0;
-  if (position.pnl >= 0) state.lossStreakBlockedUntil = 0;
+  state.rangeLosses ||= {};
+  const key = rangeKey(position);
+  if (position.pnl >= 0) {
+    state.lossStreakBlockedUntil = 0;
+    state.recoveryMode = false;
+    delete state.rangeLosses[key];
+  } else {
+    const rangeRisk = state.rangeLosses[key] || { consecutiveLosses: 0, blockedUntil: 0 };
+    rangeRisk.consecutiveLosses += 1;
+    if (rangeRisk.consecutiveLosses >= Number(config.rangeMaxConsecutiveLosses || 2)) {
+      rangeRisk.blockedUntil = now + Number(config.rangeLossCooldownSeconds || 7200) * 1000;
+    }
+    state.rangeLosses[key] = rangeRisk;
+  }
   return true;
 }
 
@@ -62,6 +77,7 @@ export function updateLossStreakCircuit(state, config, now = Date.now()) {
   if (blockedUntil > 0) {
     state.lossStreakBlockedUntil = 0;
     state.consecutiveLosses = 0;
+    state.recoveryMode = true;
     return { blocked: false, changed: true, resumed: true };
   }
 

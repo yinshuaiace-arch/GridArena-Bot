@@ -80,7 +80,22 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (!market?.roundId || !Number.isFinite(market.price)) return { ok: false, reason: 'invalid_market' };
   if (config.requireMarketClosed && market.marketClosed !== true) return { ok: false, reason: 'market_open' };
   if (state.processedRounds[market.roundId]) return { ok: false, reason: 'round_already_processed' };
-  const metrics = cellMetrics(market.price, market.gridWidth || 0.5);
+  const asset = String(market.asset || '').toLowerCase();
+  const isBitcoin = asset === 'btc' || asset === 'bitcoin';
+  const isNvda = asset === 'nvda' || asset === 'nvidia';
+  const isNvdaOpen = isNvda && config.nvdaSessionStrategy
+    && market.sessionPhase && market.sessionPhase !== 'closed';
+  if (isNvda && config.nvdaSessionStrategy) {
+    if (market.sessionPhase === 'opening') return { ok: false, reason: 'nvda_opening_buffer' };
+  }
+  if (isNvdaOpen && !market.openSignal) return { ok: false, reason: 'no_nvda_open_signal' };
+  const signalPrice = isNvdaOpen ? market.openSignal.targetPrice : market.price;
+  const metrics = cellMetrics(signalPrice, market.gridWidth || 0.5);
+  const rangeKey = `${market.asset}:${metrics.range.lower}:${metrics.range.upper}`;
+  const rangeRisk = state.rangeLosses?.[rangeKey];
+  if (Number(rangeRisk?.blockedUntil || 0) > Number(market.timestamp || Date.now())) {
+    return { ok: false, reason: 'range_loss_cooldown' };
+  }
   if (metrics.edgeFraction < config.minCellEdgeFraction) return { ok: false, reason: 'price_near_cell_edge' };
   const localOpenPositions = state.positions.filter(position => position.status === 'open').length;
   const openPositions = Math.max(state.remoteOpenPositions || 0, localOpenPositions);
@@ -102,31 +117,58 @@ export function evaluateSignal({ market, prices, state, config }) {
   if (spread > config.maxPriceChange) return { ok: false, reason: 'price_unstable' };
   const bankroll = Number(state.availableBalance || config.paperBankroll || config.amount);
   const regime = classifyRegime(recent, market, config);
-  if (regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
+  if (!isNvdaOpen && regime.type === 'volatile') return { ok: false, reason: 'volatile_regime' };
   const cellCenter = (metrics.range.lower + metrics.range.upper) / 2;
   const trendingAway = regime.type === 'trending'
     && Math.sign(regime.driftPerSecond) === Math.sign(market.price - cellCenter);
-  if (trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
+  if (!isNvdaOpen && trendingAway) return { ok: false, reason: 'trending_away_from_cell' };
 
   const volatilityRatio = config.maxPriceChange > 0 ? Math.min(1, spread / config.maxPriceChange) : 0;
-  const requiredMultiplier = config.minMultiplier
+  const requiredMultiplier = (isNvdaOpen ? config.nvdaOpenMinMultiplier : config.minMultiplier)
     + (1 - metrics.centerScore) * config.multiplierEdgePenalty
     + volatilityRatio * config.multiplierVolatilityPenalty;
-  const probability = estimateCellProbability({ market, metrics, regime, config });
+  const probability = isNvdaOpen ? market.openSignal.confidence
+    : estimateCellProbability({ market, metrics, regime, config });
+  const sessionKellyMultiplier = isNvda && market.sessionPhase === 'early'
+    ? Number(config.nvdaEarlyKellyMultiplier ?? 0.5)
+    : isNvda && market.sessionPhase === 'closing'
+      ? Number(config.nvdaClosingKellyMultiplier ?? 0.5) : 1;
+  const sessionEdgePremium = isNvda && market.sessionPhase === 'early'
+    ? Number(config.nvdaEarlyEdgePremium ?? 0.10)
+    : isNvda && market.sessionPhase === 'closing'
+      ? Number(config.nvdaClosingEdgePremium ?? 0.08) : 0;
   let amount = config.amount;
   let multiplier = quoteMultiplier(market, amount);
+  let effectiveKellyScale = config.kellyScale;
   if (config.dynamicPositionSizing) {
+    const maxBankrollFraction = isNvdaOpen ? config.nvdaOpenMaxBankrollFraction : isBitcoin
+      ? Math.min(config.maxBankrollFraction, Number(config.btcMaxBankrollFraction ?? 0.12))
+      : config.maxBankrollFraction;
+    const sameRangeFraction = isBitcoin
+      ? Math.min(config.maxSameRangeExposureFraction || Infinity,
+        Number(config.btcMaxSameRangeExposureFraction ?? 0.15))
+      : config.maxSameRangeExposureFraction;
+    const regimeKellyScale = isNvdaOpen ? config.nvdaOpenKellyScale
+      : isBitcoin && regime.type === 'trending'
+      ? Math.min(config.kellyScale, Number(config.btcTrendKellyScale ?? 0.12))
+      : config.kellyScale;
+    const preliminaryEdge = probability * multiplier - 1;
+    const highEdgeBoost = !isBitcoin && preliminaryEdge >= Number(config.highEdgeThreshold ?? 0.35)
+      ? Number(config.highEdgeKellyBoost ?? 1.15) : 1;
+    effectiveKellyScale = regimeKellyScale
+      * (state.recoveryMode ? Number(config.recoveryKellyMultiplier ?? 0.4) : 1)
+      * highEdgeBoost * sessionKellyMultiplier;
     const dailyStakeLimit = minimumPositive(config.maxDailyStake, bankroll * config.maxDailyStakeFraction);
     const rangeLimit = minimumPositive(config.maxSameRangeExposure,
-      bankroll * config.maxSameRangeExposureFraction);
+      bankroll * sameRangeFraction);
     const riskCapacity = Math.max(0, Math.min(
       bankroll,
       dailyStakeLimit - state.dailyStake,
       rangeLimit - sameRangeExposure
     ));
     for (let iteration = 0; iteration < 2; iteration += 1) {
-      const scaledKelly = Math.min(config.maxBankrollFraction,
-        fullKellyFraction(probability, multiplier) * config.kellyScale);
+      const scaledKelly = Math.min(maxBankrollFraction,
+        fullKellyFraction(probability, multiplier) * effectiveKellyScale);
       amount = Math.min(bankroll * scaledKelly, riskCapacity);
       multiplier = quoteMultiplier(market, amount);
     }
@@ -142,7 +184,10 @@ export function evaluateSignal({ market, prices, state, config }) {
   }
   if (multiplier < requiredMultiplier) return { ok: false, reason: 'multiplier_too_low' };
   const expectedEdge = probability * multiplier - 1;
-  if (expectedEdge < config.minExpectedEdge) return { ok: false, reason: 'expected_edge_too_low' };
+  const minimumExpectedEdge = isNvdaOpen ? config.nvdaOpenMinExpectedEdge : config.minExpectedEdge;
+  if (expectedEdge < minimumExpectedEdge + sessionEdgePremium) {
+    return { ok: false, reason: 'expected_edge_too_low' };
+  }
 
   return {
     ok: true,
@@ -158,6 +203,12 @@ export function evaluateSignal({ market, prices, state, config }) {
       survivalProbability: Number(probability.toFixed(6)),
       expectedEdge: Number(expectedEdge.toFixed(6)),
       kellyFraction: Number((amount / bankroll).toFixed(6)),
+      kellyScale: Number(effectiveKellyScale.toFixed(6)),
+      recoveryMode: Boolean(state.recoveryMode),
+      sessionPhase: market.sessionPhase || null,
+      signalType: market.openSignal?.type || 'cell_survival',
+      strategyProfile: isNvdaOpen ? 'nvda_open_session' : 'cell_survival',
+      targetPrice: Number(signalPrice.toFixed(6)),
       regime: regime.type,
       cellEdgeFraction: Number(metrics.edgeFraction.toFixed(6)),
       expiresAt: market.closeTimestamp
