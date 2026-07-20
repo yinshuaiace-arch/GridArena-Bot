@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import { createPublicClient, http, pad, toHex } from 'viem';
+import { selectNvdaOpenSignal, summarizeNvdaCandles } from '../nvda-open-signal.js';
 
 const ARENA_SELECTORS = {
   currentColumn: '0x1e2d6601',
@@ -94,12 +95,15 @@ export class LiveMarket {
   }
 
   async latestPrice() {
-    const params = new URLSearchParams({ timeframe: '5m', limit: '2', asset: this.asset.api });
+    const params = new URLSearchParams({ timeframe: '5m', limit: '100', asset: this.asset.api });
     const response = await fetch(`${this.config.apiBase}/api/v1/ohlcv/chart?${params}`);
     const payload = await response.json();
     if (!response.ok || !payload.success || !payload.result?.candles?.length) throw new Error('OHLCV price unavailable');
     const candle = payload.result.candles[payload.result.candles.length - 1];
-    return { price: Number(candle.closePrice), timestamp: Number(candle.closeTime) };
+    return {
+      price: Number(candle.closePrice), timestamp: Number(candle.closeTime),
+      nvdaMetrics: this.config.asset === 'nvda' ? summarizeNvdaCandles(payload.result.candles) : null
+    };
   }
 
   async contractTiming() {
@@ -144,8 +148,12 @@ export class LiveMarket {
   }
 
   async currentMarkets() {
-    const [{ price, timestamp }, timing] = await Promise.all([this.latestPrice(), this.contractTiming()]);
-    const rowIndex = Math.floor(price / this.asset.step);
+    const [{ price, timestamp, nvdaMetrics }, timing] = await Promise.all([this.latestPrice(), this.contractTiming()]);
+    const now = Date.now();
+    const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
+    const openSignal = sessionPhase && sessionPhase !== 'closed'
+      ? selectNvdaOpenSignal(nvdaMetrics, this.asset.step) : null;
+    const rowIndex = Math.floor((openSignal?.targetPrice || price) / this.asset.step);
     const columns = Array.from({ length: this.config.lookaheadRounds + 1 }, (_, offset) => timing.column + BigInt(offset));
     const closeSecondsList = columns.map(column => timing.sessionStart + (column + 1n) * 300n);
     const [snapshots, quoteResults] = await Promise.all([
@@ -156,8 +164,6 @@ export class LiveMarket {
       })))
     ]);
     const feeAdjusted = this.config.amount * 0.999;
-    const now = Date.now();
-    const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
     return columns.map((column, index) => {
       const closeSeconds = closeSecondsList[index];
       const snapshot = snapshots[String(closeSeconds)];
@@ -180,7 +186,8 @@ export class LiveMarket {
         closeTimestamp,
         gridWidth: this.asset.step,
         marketClosed: this.config.asset === 'nvda' ? sessionPhase === 'closed' : false,
-        sessionPhase
+        sessionPhase,
+        openSignal
       };
     });
   }

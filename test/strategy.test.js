@@ -214,12 +214,14 @@ test('uses the opening buffer while preserving the existing closed-session strat
   const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
   const market = { asset: 'nvda', roundId: 'nvda-session', price: 202.25, multiplier: 2,
     secondsToClose: 150, timestamp, sessionPhase: 'opening' };
-  const sessionConfig = { ...config, nvdaSessionStrategy: true };
+  const openSignal = { type: 'vwap_pullback', targetPrice: 202.3, confidence: 0.7 };
+  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenMinMultiplier: 1.2,
+    nvdaOpenMinExpectedEdge: 0.12 };
   assert.equal(evaluateSignal({ market, prices, state, config: sessionConfig }).reason,
     'nvda_opening_buffer');
   assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'closed' }, prices, state,
     config: sessionConfig }).ok, true);
-  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core' }, prices, state,
+  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core', openSignal }, prices, state,
     config: sessionConfig }).ok, true);
 });
 
@@ -229,11 +231,14 @@ test('halves NVDA Kelly sizing during early and closing volatility windows', () 
     timestamp: timestamp - (4 - index) * 10000, price: 202.25
   }));
   const market = { asset: 'nvda', roundId: 'nvda-early', price: 202.25, multiplier: 2,
-    secondsToClose: 150, timestamp, sessionPhase: 'early' };
+    secondsToClose: 150, timestamp, sessionPhase: 'early',
+    openSignal: { type: 'opening_range_breakout', targetPrice: 202.3, confidence: 0.8 } };
   const sessionConfig = { ...config, dynamicPositionSizing: true, nvdaSessionStrategy: true,
     minStabilitySamples: 5, maxPriceChange: 1, maxDailyStake: 0,
     maxSameRangeExposureFraction: 0.3, highEdgeThreshold: 0.35, highEdgeKellyBoost: 1.15,
-    nvdaEarlyKellyMultiplier: 0.5, nvdaEarlyEdgePremium: 0.1 };
+    nvdaEarlyKellyMultiplier: 0.5, nvdaEarlyEdgePremium: 0.1,
+    nvdaOpenKellyScale: 0.25, nvdaOpenMaxBankrollFraction: 0.15,
+    nvdaOpenMinExpectedEdge: 0.12, nvdaOpenMinMultiplier: 1.2 };
   const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 },
     config: sessionConfig });
   assert.equal(result.ok, true);

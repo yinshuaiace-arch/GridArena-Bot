@@ -34,6 +34,10 @@ export function loadConfig(env = process.env) {
     nvdaClosingKellyMultiplier: number(env, 'NVDA_CLOSING_KELLY_MULTIPLIER', 0.5),
     nvdaEarlyEdgePremium: number(env, 'NVDA_EARLY_EDGE_PREMIUM', 0.10),
     nvdaClosingEdgePremium: number(env, 'NVDA_CLOSING_EDGE_PREMIUM', 0.08),
+    nvdaOpenKellyScale: number(env, 'NVDA_OPEN_KELLY_SCALE', 0.25),
+    nvdaOpenMaxBankrollFraction: number(env, 'NVDA_OPEN_MAX_BANKROLL_FRACTION', 0.15),
+    nvdaOpenMinExpectedEdge: number(env, 'NVDA_OPEN_MIN_EXPECTED_EDGE', 0.12),
+    nvdaOpenMinMultiplier: number(env, 'NVDA_OPEN_MIN_MULTIPLIER', 1.2),
     minExpectedEdge: number(env, 'MIN_EXPECTED_EDGE', 0.05),
     probabilityCeiling: number(env, 'PROBABILITY_CEILING', 0.88),
     minMultiplier: number(env, 'MIN_MULTIPLIER', 1.15),
@@ -86,12 +90,17 @@ export function loadConfig(env = process.env) {
     ['RECOVERY_KELLY_MULTIPLIER', config.recoveryKellyMultiplier],
     ['NVDA_EARLY_KELLY_MULTIPLIER', config.nvdaEarlyKellyMultiplier],
     ['NVDA_CLOSING_KELLY_MULTIPLIER', config.nvdaClosingKellyMultiplier],
+    ['NVDA_OPEN_KELLY_SCALE', config.nvdaOpenKellyScale],
+    ['NVDA_OPEN_MAX_BANKROLL_FRACTION', config.nvdaOpenMaxBankrollFraction],
     ['PROBABILITY_CEILING', config.probabilityCeiling]
   ]) {
     if (value <= 0 || value > 1) throw new Error(`${name} must be greater than 0 and at most 1`);
   }
-  if (config.minExpectedEdge < 0 || config.nvdaEarlyEdgePremium < 0
-    || config.nvdaClosingEdgePremium < 0) throw new Error('Expected-edge limits must not be negative');
+  if (config.minExpectedEdge < 0 || config.nvdaOpenMinExpectedEdge < 0
+    || config.nvdaEarlyEdgePremium < 0 || config.nvdaClosingEdgePremium < 0) {
+    throw new Error('Expected-edge limits must not be negative');
+  }
+  if (config.nvdaOpenMinMultiplier <= 1) throw new Error('NVDA_OPEN_MIN_MULTIPLIER must exceed 1');
   if (config.highEdgeThreshold < config.minExpectedEdge || config.highEdgeKellyBoost < 1
     || config.highEdgeKellyBoost > 2) {
     throw new Error('High-edge sizing requires a valid threshold and a boost from 1 to 2');
