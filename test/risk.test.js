@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
+  recordOpened, recordSettlement, sharedDailyPnl,
+  updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
 } from '../src/risk.js';
+import { NVDA_RTH_LOCK_PROFILE } from '../src/strategies/nvda-rth-lock.js';
 
 test('starts a persistent cooldown when the loss streak limit is reached', () => {
   const now = 1_000_000;
@@ -82,4 +84,53 @@ test('does not cool down a wallet that remains profitable after an asset loss', 
   const state = { day: '2026-07-19', dailyLossBlockedUntil: 0, dailyLossTriggeredDay: '' };
   const config = { maxDailyLoss: 0, maxDailyLossFraction: 0.3, dailyLossCooldownSeconds: 7200 };
   assert.deepEqual(updateDailyLossCircuit(state, 627.822, 1000, config), { blocked: false, changed: false });
+});
+
+test('keeps RTH lock PnL and streaks out of the shared closed-session circuits', () => {
+  const now = 30_000;
+  const state = {
+    day: '2026-07-19',
+    dailyPnl: 0,
+    dailyStake: 0,
+    consecutiveLosses: 0,
+    lossStreakBlockedUntil: 0,
+    availableBalance: 1000,
+    processedRounds: {},
+    profiles: {},
+    positions: []
+  };
+  const config = {
+    nvdaRthLockMaxConsecutiveLosses: 3,
+    nvdaRthLockLossCooldownSeconds: 1800,
+    nvdaRthLockMaxDailyLoss: 0,
+    nvdaRthLockMaxDailyLossFraction: 0.05,
+    rangeMaxConsecutiveLosses: 2,
+    rangeLossCooldownSeconds: 7200
+  };
+
+  recordOpened(state, {
+    roundId: 'rth-1', amount: 40, strategyProfile: NVDA_RTH_LOCK_PROFILE,
+    range: { lower: 202, upper: 202.5 }, asset: 'nvda'
+  }, { id: 'rth-1' });
+  assert.equal(state.dailyStake, 0);
+  assert.equal(state.profiles[NVDA_RTH_LOCK_PROFILE].dailyStake, 40);
+
+  recordSettlement(state, 'rth-1', 0, config, now);
+  assert.equal(state.dailyPnl, 0);
+  assert.equal(state.consecutiveLosses, 0);
+  assert.equal(state.profiles[NVDA_RTH_LOCK_PROFILE].dailyPnl, -40);
+  assert.equal(state.profiles[NVDA_RTH_LOCK_PROFILE].consecutiveLosses, 1);
+
+  // Wallet API total includes the RTH loss; shared circuit must strip it back out.
+  assert.equal(sharedDailyPnl(state, -40), 0);
+  assert.equal(sharedDailyPnl(state, null), 0);
+
+  state.positions.push({
+    id: 'closed-1', asset: 'nvda', status: 'open', amount: 100,
+    strategyProfile: 'cell_survival', range: { lower: 203, upper: 203.5 }
+  });
+  recordSettlement(state, 'closed-1', 0, config, now);
+  assert.equal(state.dailyPnl, -100);
+  assert.equal(state.consecutiveLosses, 1);
+  assert.equal(sharedDailyPnl(state, -140), -100);
 });

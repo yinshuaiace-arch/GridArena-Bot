@@ -5,12 +5,11 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { summarizeNvdaCandles, selectNvdaOpenSignal } from '../src/nvda-open-signal.js';
 import { usEquitySessionPhase } from '../src/adapters/live-market.js';
 import {
   parseUtcHourBlacklist,
   parseUtcHourList
-} from '../src/btc-vol-contraction.js';
+} from '../src/strategies/btc-vol-contraction.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const DATA = path.join(ROOT, 'data', 'backtest');
@@ -70,47 +69,6 @@ const nvdaClosedSurvival = (candles, { leadBars, maxSpread, mult, sampleEvery = 
   return trades;
 };
 
-const nvdaOpenSignals = (candles, { leadBars, mult, allowFallback }) => {
-  const trades = [];
-  for (let index = 80; index < candles.length - leadBars; index += 1) {
-    const bar = candles[index];
-    const ts = new Date(bar.openTime || bar.timebucket);
-    const phase = usEquitySessionPhase(ts);
-    if (!['early', 'core', 'closing'].includes(phase)) continue;
-    const slice = candles.slice(Math.max(0, index - 79), index + 1).map(item => {
-      const openMs = new Date(item.openTime || item.timebucket).getTime();
-      return {
-        openTime: openMs,
-        closeTime: openMs + 5 * 60 * 1000,
-        openPrice: item.openPrice,
-        highPrice: item.highPrice,
-        lowPrice: item.lowPrice,
-        closePrice: item.closePrice,
-        volume: item.volume
-      };
-    });
-    const metrics = summarizeNvdaCandles(slice);
-    const signal = selectNvdaOpenSignal(metrics, 0.5, {
-      enableMeanReversion: false
-    });
-    if (!signal && !allowFallback) continue;
-    const price = Number(bar.closePrice);
-    const target = Number(signal?.targetPrice ?? price);
-    const step = 0.5;
-    const lower = Math.floor((target + Number.EPSILON) / step) * step;
-    const cell = { lower, upper: lower + step };
-    const settle = Number(candles[index + leadBars].closePrice);
-    trades.push({
-      win: cellContains(cell, settle),
-      mult,
-      leadBars,
-      t: bar.openTime,
-      type: signal?.type || 'fallback'
-    });
-  }
-  return trades;
-};
-
 const btcVolV2 = (candles, {
   leadBars,
   mult,
@@ -164,8 +122,6 @@ const btcVolV2 = (candles, {
 const ARMS = {
   baseline: {
     nvdaEntryLead: 2, // ~10m on 5m bars
-    nvdaOpenFallback: true,
-    nvdaOpenMult: 1.6,
     nvdaClosedMult: 1.5,
     btcLead: 2,
     btcEntryMinBars: 1,
@@ -175,8 +131,6 @@ const ARMS = {
   },
   proposed: {
     nvdaEntryLead: 1, // ~5m
-    nvdaOpenFallback: false,
-    nvdaOpenMult: 1.6,
     nvdaClosedMult: 1.5,
     btcLead: 1,
     btcEntryMinBars: 1,
@@ -195,14 +149,6 @@ const runArm = (name, arm, { nvda5m, nvda1h, btc5m }) => {
       sampleEvery: 1
     }),
     `${name}_nvda_closed_5m`
-  );
-  const nvdaOpen5m = summarize(
-    nvdaOpenSignals(nvda5m, {
-      leadBars: arm.nvdaEntryLead,
-      mult: arm.nvdaOpenMult,
-      allowFallback: arm.nvdaOpenFallback
-    }),
-    `${name}_nvda_open_5m`
   );
   const nvdaClosed1h = summarize(
     nvdaClosedSurvival(nvda1h, {
@@ -229,10 +175,9 @@ const runArm = (name, arm, { nvda5m, nvda1h, btc5m }) => {
     name,
     arm,
     nvda_closed_5m: nvdaClosed5m,
-    nvda_open_5m: nvdaOpen5m,
     nvda_closed_1h_proxy: nvdaClosed1h,
     btc_vol_v2: btc,
-    combined_5m_pnl: round(nvdaClosed5m.pnl + nvdaOpen5m.pnl + btc.pnl)
+    combined_5m_pnl: round(nvdaClosed5m.pnl + btc.pnl)
   };
 };
 
@@ -270,14 +215,12 @@ fs.writeFileSync(out, JSON.stringify(results, null, 2));
 console.log(JSON.stringify({
   baseline: {
     closed5m: results.arms.baseline.nvda_closed_5m,
-    open5m: results.arms.baseline.nvda_open_5m,
     closed1h: results.arms.baseline.nvda_closed_1h_proxy,
     btc: results.arms.baseline.btc_vol_v2,
     combined: results.arms.baseline.combined_5m_pnl
   },
   proposed: {
     closed5m: results.arms.proposed.nvda_closed_5m,
-    open5m: results.arms.proposed.nvda_open_5m,
     closed1h: results.arms.proposed.nvda_closed_1h_proxy,
     btc: results.arms.proposed.btc_vol_v2,
     combined: results.arms.proposed.combined_5m_pnl

@@ -1,6 +1,5 @@
 import WebSocket from 'ws';
 import { createPublicClient, http, pad, toHex } from 'viem';
-import { selectNvdaOpenSignal, summarizeNvdaCandles } from '../nvda-open-signal.js';
 
 const ARENA_SELECTORS = {
   currentColumn: '0x1e2d6601',
@@ -101,8 +100,7 @@ export class LiveMarket {
     if (!response.ok || !payload.success || !payload.result?.candles?.length) throw new Error('OHLCV price unavailable');
     const candle = payload.result.candles[payload.result.candles.length - 1];
     return {
-      price: Number(candle.closePrice), timestamp: Number(candle.closeTime),
-      nvdaMetrics: this.config.asset === 'nvda' ? summarizeNvdaCandles(payload.result.candles) : null
+      price: Number(candle.closePrice), timestamp: Number(candle.closeTime)
     };
   }
 
@@ -148,15 +146,10 @@ export class LiveMarket {
   }
 
   async currentMarkets() {
-    const [{ price, timestamp, nvdaMetrics }, timing] = await Promise.all([this.latestPrice(), this.contractTiming()]);
+    const [{ price, timestamp }, timing] = await Promise.all([this.latestPrice(), this.contractTiming()]);
     const now = Date.now();
     const sessionPhase = this.config.asset === 'nvda' ? usEquitySessionPhase(new Date(now)) : null;
-    const openTradingEnabled = this.config.asset === 'nvda' && this.config.nvdaOpenTradingEnabled === true;
-    const openSignal = openTradingEnabled && sessionPhase && sessionPhase !== 'closed'
-      ? selectNvdaOpenSignal(nvdaMetrics, this.asset.step, {
-        enableMeanReversion: this.config.nvdaOpenEnableMeanReversion === true
-      }) : null;
-    const rowIndex = Math.floor((openSignal?.targetPrice || price) / this.asset.step);
+    const rowIndex = Math.floor(price / this.asset.step);
     const columns = Array.from({ length: this.config.lookaheadRounds + 1 }, (_, offset) => timing.column + BigInt(offset));
     const closeSecondsList = columns.map(column => timing.sessionStart + (column + 1n) * 300n);
     const [snapshots, quoteResults] = await Promise.all([
@@ -189,8 +182,7 @@ export class LiveMarket {
         closeTimestamp,
         gridWidth: this.asset.step,
         marketClosed: this.config.asset === 'nvda' ? sessionPhase === 'closed' : false,
-        sessionPhase,
-        openSignal
+        sessionPhase
       };
     });
   }

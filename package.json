@@ -11,7 +11,8 @@
     "check": "node --check src/index.js && node --test",
     "discover": "node src/discover.js",
     "backtest:fetch": "node scripts/fetch-long-ohlcv.js",
-    "backtest:compare": "node scripts/backtest-compare.js"
+    "backtest:compare": "node scripts/backtest-compare.js",
+    "backtest:p1-lock": "node --env-file=.env scripts/backtest-p1-btc-lock.js"
   },
   "dependencies": {
     "viem": "^2.38.5",

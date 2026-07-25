@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateSignal } from '../src/strategy.js';
+import { evaluateSignal } from '../../src/strategies/index.js';
 import {
   evaluateBtcVolContractionV2,
   isVolatilityContracted,
   measureContractionWindows,
   parseUtcHourBlacklist,
   parseUtcHourList
-} from '../src/btc-vol-contraction.js';
+} from '../../src/strategies/btc-vol-contraction.js';
 
 const baseConfig = {
   tradingEnabled: true,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cellMetrics, classifyRegime, evaluateSignal, fullKellyFraction, priceRange, quoteMultiplier
-} from '../src/strategy.js';
+} from '../../src/strategies/index.js';
 
 const config = {
   amount: 9.99, minMultiplier: 1.15, entryMinSeconds: 45, entryMaxSeconds: 180,
@@ -209,46 +209,41 @@ test('raises minimum multiplier near an edge and caps same-range exposure', () =
     config: { ...dynamicConfig, maxOpenPositions: 3, maxSameRangeExposure: 19.98 } }).reason, 'same_range_exposure_limit');
 });
 
-test('uses the opening buffer while preserving the existing closed-session strategy', () => {
+test('keeps the closed-session strategy and idles RTH without the lock', () => {
   const timestamp = Date.now();
   const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
   const market = { asset: 'nvda', roundId: 'nvda-session', price: 202.25, multiplier: 2,
     secondsToClose: 150, timestamp, sessionPhase: 'opening' };
-  const openSignal = { type: 'vwap_pullback', targetPrice: 202.3, confidence: 0.7 };
-  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenTradingEnabled: true,
-    nvdaOpenMinMultiplier: 1.2, nvdaOpenMinExpectedEdge: 0.12 };
+  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaRthLockEnabled: false };
   assert.equal(evaluateSignal({ market, prices, state, config: sessionConfig }).reason,
-    'nvda_opening_buffer');
+    'nvda_rth_lock_disabled');
+  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core' }, prices, state,
+    config: sessionConfig }).reason, 'nvda_rth_lock_disabled');
   assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'closed' }, prices, state,
     config: sessionConfig }).ok, true);
-  assert.equal(evaluateSignal({ market: { ...market, sessionPhase: 'core', openSignal }, prices, state,
-    config: sessionConfig }).ok, true);
-  assert.equal(evaluateSignal({
-    market: { ...market, sessionPhase: 'core', openSignal }, prices, state,
-    config: { ...sessionConfig, nvdaOpenTradingEnabled: false }
-  }).reason, 'nvda_open_trading_disabled');
 });
 
-test('halves NVDA Kelly sizing during early and closing volatility windows', () => {
+test('applies NVDA closed Kelly multiplier on the closed-session path', () => {
   const timestamp = Date.now();
   const prices = Array.from({ length: 5 }, (_, index) => ({
     timestamp: timestamp - (4 - index) * 10000, price: 202.25
   }));
-  const market = { asset: 'nvda', roundId: 'nvda-early', price: 202.25, multiplier: 2,
-    secondsToClose: 150, timestamp, sessionPhase: 'early',
-    openSignal: { type: 'opening_range_breakout', targetPrice: 202.3, confidence: 0.8 } };
-  const sessionConfig = { ...config, dynamicPositionSizing: true, nvdaSessionStrategy: true,
-    nvdaOpenTradingEnabled: true,
+  const market = { asset: 'nvda', roundId: 'nvda-closed', price: 202.25, multiplier: 2,
+    secondsToClose: 360, timestamp, sessionPhase: 'closed', marketClosed: true };
+  const sessionConfig = {
+    ...config, dynamicPositionSizing: true, nvdaSessionStrategy: true,
     minStabilitySamples: 5, maxPriceChange: 1, maxDailyStake: 0,
     maxSameRangeExposureFraction: 0.3, highEdgeThreshold: 0.35, highEdgeKellyBoost: 1.15,
-    nvdaEarlyKellyMultiplier: 0.5, nvdaEarlyEdgePremium: 0.1,
-    nvdaOpenKellyScale: 0.25, nvdaOpenMaxBankrollFraction: 0.15,
-    nvdaOpenMinExpectedEdge: 0.12, nvdaOpenMinMultiplier: 1.2 };
+    nvdaClosedKellyMultiplier: 0.5, nvdaClosedEdgePremium: 0,
+    nvdaClosedEntryMinSeconds: 300, nvdaClosedEntryMaxSeconds: 480,
+    nvdaClosedMaxSpread: 1, minExpectedEdge: 0.05, minMultiplier: 1.2, kellyScale: 0.25
+  };
   const result = evaluateSignal({ market, prices, state: { ...state, availableBalance: 1000 },
     config: sessionConfig });
   assert.equal(result.ok, true);
-  assert.equal(result.order.sessionPhase, 'early');
-  assert.equal(result.order.kellyScale, 0.14375);
+  assert.equal(result.order.sessionPhase, 'closed');
+  assert.equal(result.order.strategyProfile, 'cell_survival');
+  assert.ok(result.order.kellyScale < 0.25);
 });
 
 test('honors an absolute max trade amount cap', () => {
@@ -279,22 +274,4 @@ test('rejects signals when trading is disabled', () => {
   assert.equal(evaluateSignal({
     market, prices, state, config: { ...config, tradingEnabled: false }
   }).reason, 'trading_disabled');
-});
-
-test('falls back to cell survival during RTH when no open signal exists', () => {
-  const timestamp = Date.now();
-  const prices = [{ timestamp: timestamp - 50000, price: 202.25 }, { timestamp, price: 202.25 }];
-  const market = { asset: 'nvda', roundId: 'nvda-fallback', price: 202.25, multiplier: 2,
-    secondsToClose: 150, timestamp, sessionPhase: 'core' };
-  const sessionConfig = { ...config, nvdaSessionStrategy: true, nvdaOpenTradingEnabled: true,
-    nvdaOpenAllowCellSurvivalFallback: true,
-    nvdaOpenMinMultiplier: 1.2, nvdaOpenMinExpectedEdge: 0.12, minExpectedEdge: 0.05 };
-  const allowed = evaluateSignal({ market, prices, state, config: sessionConfig });
-  assert.equal(allowed.ok, true);
-  assert.equal(allowed.order.strategyProfile, 'nvda_open_cell_survival');
-  assert.equal(allowed.order.signalType, 'cell_survival');
-  assert.equal(evaluateSignal({
-    market, prices, state,
-    config: { ...sessionConfig, nvdaOpenAllowCellSurvivalFallback: false }
-  }).reason, 'no_nvda_open_signal');
 });

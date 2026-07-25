@@ -1,6 +1,40 @@
+import { NVDA_RTH_LOCK_PROFILE } from './strategies/nvda-rth-lock.js';
+import { BTC_SETTLEMENT_LOCK_PROFILE } from './strategies/btc-settlement-lock.js';
+
+/** Profiles whose PnL/streak never feed the shared closed-session circuits. */
+export const ISOLATED_STRATEGY_PROFILES = new Set([
+  NVDA_RTH_LOCK_PROFILE,
+  BTC_SETTLEMENT_LOCK_PROFILE
+]);
+
+export const isIsolatedProfile = profile => ISOLATED_STRATEGY_PROFILES.has(String(profile || ''));
+
+/** Per-profile budgets so an isolated profile cannot cool down the others. */
+export function profileStats(state, profile) {
+  state.profiles ||= {};
+  state.profiles[profile] ||= {
+    dailyStake: 0,
+    dailyPnl: 0,
+    consecutiveLosses: 0,
+    blockedUntil: 0,
+    dailyLossBlockedUntil: 0,
+    dailyLossTriggeredDay: ''
+  };
+  return state.profiles[profile];
+}
+
 export function recordOpened(state, order, result) {
   state.processedRounds[order.roundId] = result.txHash || `paper:${order.roundId}`;
-  state.dailyStake = Number((state.dailyStake + order.amount).toFixed(6));
+  if (isIsolatedProfile(order.strategyProfile)) {
+    const stats = profileStats(state, order.strategyProfile);
+    stats.dailyStake = Number((stats.dailyStake + order.amount).toFixed(6));
+  } else {
+    state.dailyStake = Number((state.dailyStake + order.amount).toFixed(6));
+    if (order.strategyProfile) {
+      const stats = profileStats(state, order.strategyProfile);
+      stats.dailyStake = Number((stats.dailyStake + order.amount).toFixed(6));
+    }
+  }
   state.positions.push({ ...order, ...result, status: 'open', openedAt: Date.now() });
 }
 
@@ -13,13 +47,68 @@ export function recordSettlement(state, positionId, payout, config = {}, now = D
   position.pnl = Number((payout - position.amount).toFixed(6));
   position.status = position.pnl >= 0 ? 'won' : 'lost';
   position.settledAt = Date.now();
-  state.dailyPnl = Number((state.dailyPnl + position.pnl).toFixed(6));
-  state.consecutiveLosses = position.pnl < 0 ? state.consecutiveLosses + 1 : 0;
+
+  const isolated = isIsolatedProfile(position.strategyProfile);
+  if (isolated) {
+    const stats = profileStats(state, position.strategyProfile);
+    stats.dailyPnl = Number((stats.dailyPnl + position.pnl).toFixed(6));
+    stats.consecutiveLosses = position.pnl < 0 ? stats.consecutiveLosses + 1 : 0;
+    if (position.strategyProfile === NVDA_RTH_LOCK_PROFILE) {
+      if (stats.consecutiveLosses >= Number(config.nvdaRthLockMaxConsecutiveLosses || 2)) {
+        stats.blockedUntil = now + Number(config.nvdaRthLockLossCooldownSeconds || 1800) * 1000;
+        stats.consecutiveLosses = 0;
+      }
+      const dailyLossLimit = [
+        Number(config.nvdaRthLockMaxDailyLoss || 0),
+        Number(state.availableBalance || config.paperBankroll || 0)
+          * Number(config.nvdaRthLockMaxDailyLossFraction || 0)
+      ].filter(value => Number.isFinite(value) && value > 0);
+      if (
+        dailyLossLimit.length
+        && stats.dailyPnl <= -Math.min(...dailyLossLimit)
+        && stats.dailyLossTriggeredDay !== state.day
+      ) {
+        stats.dailyLossBlockedUntil = now + Number(config.nvdaRthLockLossCooldownSeconds || 1800) * 1000;
+        stats.dailyLossTriggeredDay = state.day;
+      }
+    }
+    if (position.strategyProfile === BTC_SETTLEMENT_LOCK_PROFILE) {
+      if (stats.consecutiveLosses >= Number(config.btcSettlementLockMaxConsecutiveLosses || 2)) {
+        stats.blockedUntil = now + Number(config.btcSettlementLockLossCooldownSeconds || 1800) * 1000;
+        stats.consecutiveLosses = 0;
+      }
+      const dailyLossLimit = [
+        Number(config.btcSettlementLockMaxDailyLoss || 0),
+        Number(state.availableBalance || config.paperBankroll || 0)
+          * Number(config.btcSettlementLockMaxDailyLossFraction || 0)
+      ].filter(value => Number.isFinite(value) && value > 0);
+      if (
+        dailyLossLimit.length
+        && stats.dailyPnl <= -Math.min(...dailyLossLimit)
+        && stats.dailyLossTriggeredDay !== state.day
+      ) {
+        stats.dailyLossBlockedUntil = now
+          + Number(config.btcSettlementLockLossCooldownSeconds || 1800) * 1000;
+        stats.dailyLossTriggeredDay = state.day;
+      }
+    }
+  } else {
+    state.dailyPnl = Number((state.dailyPnl + position.pnl).toFixed(6));
+    state.consecutiveLosses = position.pnl < 0 ? state.consecutiveLosses + 1 : 0;
+    if (position.strategyProfile) {
+      const stats = profileStats(state, position.strategyProfile);
+      stats.dailyPnl = Number((stats.dailyPnl + position.pnl).toFixed(6));
+      stats.consecutiveLosses = position.pnl < 0 ? stats.consecutiveLosses + 1 : 0;
+    }
+  }
+
   state.rangeLosses ||= {};
   const key = rangeKey(position);
   if (position.pnl >= 0) {
-    state.lossStreakBlockedUntil = 0;
-    state.recoveryMode = false;
+    if (!isolated) {
+      state.lossStreakBlockedUntil = 0;
+      state.recoveryMode = false;
+    }
     delete state.rangeLosses[key];
   } else {
     const rangeRisk = state.rangeLosses[key] || { consecutiveLosses: 0, blockedUntil: 0 };
@@ -47,6 +136,17 @@ export function walletDailyPnl(positions, now = new Date()) {
     return sum + payout - amount;
   }, 0);
   return datedSettlements ? Number(pnl.toFixed(6)) : null;
+}
+
+/** Closed-session / shared circuit PnL — strips isolated profiles out of wallet totals. */
+export function sharedDailyPnl(state, walletPnl = null) {
+  const isolatedPnl = [...ISOLATED_STRATEGY_PROFILES].reduce((sum, profile) => (
+    sum + Number(state.profiles?.[profile]?.dailyPnl || 0)
+  ), 0);
+  if (walletPnl == null || !Number.isFinite(walletPnl)) {
+    return Number(state.dailyPnl || 0);
+  }
+  return Number((walletPnl - isolatedPnl).toFixed(6));
 }
 
 export function updateDailyLossCircuit(state, dailyPnl, bankroll, config, now = Date.now()) {
@@ -88,4 +188,11 @@ export function updateLossStreakCircuit(state, config, now = Date.now()) {
   }
 
   return { blocked: false, changed: false };
+}
+
+/** Shared closed-session gates — ignored by isolated RTH lock profile. */
+export function sharedCircuitBlockReason(state, now = Date.now()) {
+  if (Number(state.dailyLossBlockedUntil || 0) > now) return 'daily_loss_cooldown';
+  if (Number(state.lossStreakBlockedUntil || 0) > now) return 'loss_streak_cooldown';
+  return null;
 }

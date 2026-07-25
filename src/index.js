@@ -1,13 +1,16 @@
 import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
-import { evaluateSignal } from './strategy.js';
+import { evaluateSignal } from './strategies/index.js';
 import {
-  recordOpened, recordSettlement, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
+  recordOpened, recordSettlement, sharedDailyPnl, updateDailyLossCircuit, updateLossStreakCircuit,
+  walletDailyPnl
 } from './risk.js';
 import { settlementEdgeSnapshot } from './edge-report.js';
 import { PaperExecutor } from './adapters/paper.js';
 import { FileMarket } from './adapters/file-market.js';
 import { LiveMarket } from './adapters/live-market.js';
+import fs from 'fs';
+import path from 'path';
 
 const config = loadConfig();
 const store = new StateStore(config.stateFile);
@@ -17,8 +20,34 @@ const executor = config.mode === 'paper'
   : new (await import('./adapters/viem-executor.js')).ViemExecutor(config);
 const prices = [];
 let stopping = false;
+const shadowLogPath = path.resolve(path.dirname(config.stateFile || './data/state.json'), 'lock-shadow.jsonl');
 
 const log = (event, data = {}) => console.log(JSON.stringify({ time: new Date().toISOString(), event, ...data }));
+
+const appendShadow = (market, decision) => {
+  if (!config.btcSettlementLockDryRun || !decision?.shadow) return;
+  const row = {
+    time: new Date().toISOString(),
+    asset: market.asset,
+    roundId: market.roundId,
+    secondsToClose: market.secondsToClose,
+    price: market.price,
+    multiplier: market.multiplier,
+    wouldEnter: Boolean(decision.shadow.ok),
+    reason: decision.shadow.ok ? 'accept' : decision.shadow.reason,
+    order: decision.shadow.ok ? {
+      amount: decision.shadow.order.amount,
+      quotedMultiplier: decision.shadow.order.quotedMultiplier,
+      survivalProbability: decision.shadow.order.survivalProbability,
+      expectedEdge: decision.shadow.order.expectedEdge,
+      cellEdgeFraction: decision.shadow.order.cellEdgeFraction,
+      range: decision.shadow.order.range
+    } : undefined
+  };
+  fs.mkdirSync(path.dirname(shadowLogPath), { recursive: true });
+  fs.appendFileSync(shadowLogPath, `${JSON.stringify(row)}\n`);
+  log('btc_lock_shadow', row);
+};
 
 async function tick() {
   const state = await store.load();
@@ -48,20 +77,29 @@ async function tick() {
       if (claim.claimed) log('rewards_claimed', claim);
     }
   }
+  const closedDailyPnl = sharedDailyPnl(state, state.walletDailyPnl);
   const dailyCircuit = updateDailyLossCircuit(
-    state, state.walletDailyPnl ?? state.dailyPnl, state.availableBalance, config
+    state, closedDailyPnl, state.availableBalance, config
   );
   if (dailyCircuit.resumed) log('daily_loss_cooldown_resumed');
-  if (dailyCircuit.blocked) {
-    if (config.mode === 'live' || dailyCircuit.changed) await store.save(state);
-    return log('skip', { reason: 'daily_loss_cooldown', resumesAt: new Date(dailyCircuit.resumesAt).toISOString() });
+  if (dailyCircuit.blocked && dailyCircuit.changed) {
+    log('daily_loss_cooldown', {
+      scope: 'shared_closed',
+      dailyPnl: closedDailyPnl,
+      resumesAt: new Date(dailyCircuit.resumesAt).toISOString()
+    });
   }
   const circuit = updateLossStreakCircuit(state, config);
   if (config.mode === 'live' || circuit.changed || dailyCircuit.changed) await store.save(state);
   if (circuit.resumed) log('loss_streak_resumed');
-  if (circuit.blocked) {
-    return log('skip', { reason: 'loss_streak_cooldown', resumesAt: new Date(circuit.resumesAt).toISOString() });
+  if (circuit.blocked && circuit.changed) {
+    log('loss_streak_cooldown', {
+      scope: 'shared_closed',
+      resumesAt: new Date(circuit.resumesAt).toISOString()
+    });
   }
+  // Shared circuits only gate closed/legacy paths inside evaluateSignal.
+  // Isolated RTH lock keeps trading on its own profile budgets.
   const markets = api.currentMarkets ? await api.currentMarkets() : [await api.currentMarket()];
   for (const market of markets) market.timestamp ||= Date.now();
   const marketSample = markets[0];
@@ -73,7 +111,11 @@ async function tick() {
   );
   while (prices[0]?.timestamp < oldest) prices.shift();
 
-  const evaluated = markets.map(market => ({ market, decision: evaluateSignal({ market, prices, state, config }) }));
+  const evaluated = markets.map(market => {
+    const decision = evaluateSignal({ market, prices, state, config });
+    appendShadow(market, decision);
+    return { market, decision };
+  });
   const selected = evaluated
     .filter(item => item.decision.ok)
     .sort((a, b) => b.decision.order.expectedEdge - a.decision.order.expectedEdge)[0];
@@ -97,6 +139,8 @@ async function tick() {
       expectedEdge: decision.order.expectedEdge,
       strategyProfile: decision.order.strategyProfile,
       signalType: decision.order.signalType,
+      sizingTier: decision.order.sizingTier,
+      secondsToClose: decision.order.secondsToClose,
       sessionPhase: decision.order.sessionPhase,
       contractionRatio: decision.order.contractionRatio,
       cellEdgeFraction: decision.order.cellEdgeFraction

@@ -15,6 +15,7 @@ const emptyState = () => ({
   remoteOpenPositions: 0,
   processedRounds: {},
   positions: [],
+  profiles: {},
   lastEdgeReportDay: ''
 });
 
@@ -35,6 +36,7 @@ export class StateStore {
     state.dailyLossBlockedUntil ||= 0;
     state.dailyLossTriggeredDay ||= '';
     state.lastEdgeReportDay ||= '';
+    state.profiles ||= {};
     state.pendingEdgeReport = null;
     if (state.day !== today) {
       if (state.lastEdgeReportDay !== state.day) {
@@ -47,6 +49,13 @@ export class StateStore {
       state.consecutiveLosses = 0;
       state.dailyLossBlockedUntil = 0;
       state.dailyLossTriggeredDay = '';
+      for (const stats of Object.values(state.profiles)) {
+        stats.dailyStake = 0;
+        stats.dailyPnl = 0;
+        stats.consecutiveLosses = 0;
+        stats.dailyLossBlockedUntil = 0;
+        stats.dailyLossTriggeredDay = '';
+      }
     }
     return state;
   }
