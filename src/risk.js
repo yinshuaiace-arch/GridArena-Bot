@@ -38,6 +38,43 @@ export function recordOpened(state, order, result) {
   state.positions.push({ ...order, ...result, status: 'open', openedAt: Date.now() });
 }
 
+/** Settlement deadline from local order fields or remote API timebucket. */
+export function positionSettlementMs(position) {
+  const raw = position?.expiresAt ?? position?.timebucket ?? position?.closeTimestamp;
+  if (raw == null || raw === '') return null;
+  const ms = typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Open positions that never settle (platform bugs) must not block new entries forever.
+ * "Stale" = still open after settlement time + grace window.
+ */
+export function isStaleOpenPosition(position, now = Date.now(), staleSeconds = 900) {
+  if (String(position?.status || '').toLowerCase() !== 'open') return false;
+  const settleAt = positionSettlementMs(position);
+  if (settleAt == null) return false;
+  const graceMs = Math.max(0, Number(staleSeconds) || 0) * 1000;
+  return now > settleAt + graceMs;
+}
+
+export function countActiveOpenPositions(positions, {
+  now = Date.now(),
+  staleSeconds = 900
+} = {}) {
+  return (positions || []).filter(position => {
+    if (String(position?.status || '').toLowerCase() !== 'open') return false;
+    return !isStaleOpenPosition(position, now, staleSeconds);
+  }).length;
+}
+
+/** Max of filtered remote count and non-stale local opens. */
+export function effectiveOpenPositionCount(state, config, now = Date.now()) {
+  const staleSeconds = Number(config?.staleOpenPositionSeconds ?? 900);
+  const local = countActiveOpenPositions(state?.positions || [], { now, staleSeconds });
+  return Math.max(Number(state?.remoteOpenPositions || 0), local);
+}
+
 const rangeKey = position => `${position.asset}:${position.range?.lower}:${position.range?.upper}`;
 
 export function recordSettlement(state, positionId, payout, config = {}, now = Date.now()) {

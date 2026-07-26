@@ -142,7 +142,9 @@ export function loadConfig(env = process.env) {
     lossStreakCooldownSeconds: number(env, 'LOSS_STREAK_COOLDOWN_SECONDS', 7200),
     rangeMaxConsecutiveLosses: number(env, 'RANGE_MAX_CONSECUTIVE_LOSSES', 2),
     rangeLossCooldownSeconds: number(env, 'RANGE_LOSS_COOLDOWN_SECONDS', 7200),
-    maxOpenPositions: number(env, 'MAX_OPEN_POSITIONS', 1),
+    maxOpenPositions: number(env, 'MAX_OPEN_POSITIONS', 3),
+    // Open positions past settlement + this grace are ignored for MAX_OPEN_POSITIONS.
+    staleOpenPositionSeconds: number(env, 'STALE_OPEN_POSITION_SECONDS', 900),
     lookaheadRounds: number(env, 'LOOKAHEAD_ROUNDS', 0),
     pollIntervalMs: number(env, 'POLL_INTERVAL_MS', 10000),
     stabilitySeconds: number(env, 'PRICE_STABILITY_SECONDS', 60),
@@ -403,6 +405,9 @@ export function loadConfig(env = process.env) {
   }
   if (!Number.isInteger(config.maxOpenPositions) || config.maxOpenPositions < 1) {
     throw new Error('MAX_OPEN_POSITIONS must be a positive integer');
+  }
+  if (!Number.isFinite(config.staleOpenPositionSeconds) || config.staleOpenPositionSeconds < 60) {
+    throw new Error('STALE_OPEN_POSITION_SECONDS must be at least 60');
   }
   if (config.lossStreakCooldownSeconds < 0 || config.dailyLossCooldownSeconds < 0
     || config.rangeLossCooldownSeconds < 0 || config.lossStreakCooldownSeconds > 7200

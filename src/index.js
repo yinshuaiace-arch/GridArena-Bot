@@ -2,8 +2,8 @@ import { loadConfig } from './config.js';
 import { StateStore } from './state.js';
 import { evaluateSignal } from './strategies/index.js';
 import {
-  recordOpened, recordSettlement, sharedDailyPnl, updateDailyLossCircuit, updateLossStreakCircuit,
-  walletDailyPnl
+  countActiveOpenPositions, isStaleOpenPosition, recordOpened, recordSettlement,
+  sharedDailyPnl, updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
 } from './risk.js';
 import { settlementEdgeSnapshot } from './edge-report.js';
 import { PaperExecutor } from './adapters/paper.js';
@@ -62,7 +62,19 @@ async function tick() {
   if (config.mode === 'live') {
     const remote = await executor.positions();
     state.walletDailyPnl = walletDailyPnl(remote);
-    state.remoteOpenPositions = remote.filter(item => String(item.status).toLowerCase() === 'open').length;
+    const nowMs = Date.now();
+    const staleSeconds = Number(config.staleOpenPositionSeconds ?? 900);
+    const remoteOpen = remote.filter(item => String(item.status).toLowerCase() === 'open');
+    const staleRemote = remoteOpen.filter(item => isStaleOpenPosition(item, nowMs, staleSeconds));
+    state.remoteOpenPositions = countActiveOpenPositions(remote, { now: nowMs, staleSeconds });
+    if (staleRemote.length) {
+      log('stale_open_ignored', {
+        ignored: staleRemote.length,
+        activeOpen: state.remoteOpenPositions,
+        staleSeconds,
+        ids: staleRemote.slice(0, 5).map(item => item.id)
+      });
+    }
     for (const local of state.positions.filter(item => item.status === 'open')) {
       const match = remote.find(item => String(item.id).toLowerCase() === String(local.id).toLowerCase());
       const status = String(match?.status || '').toLowerCase();

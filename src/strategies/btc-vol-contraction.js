@@ -1,3 +1,5 @@
+import { effectiveOpenPositionCount } from '../risk.js';
+
 const priceRange = (price, width = 100) => {
   const lower = Math.floor((price + Number.EPSILON) / width) * width;
   return { lower: Number(lower.toFixed(8)), upper: Number((lower + width).toFixed(8)) };
@@ -141,8 +143,7 @@ export function evaluateBtcVolContractionV2({ market, prices, state, config }) {
     return { ok: false, reason: 'range_loss_cooldown' };
   }
 
-  const localOpenPositions = state.positions.filter(position => position.status === 'open').length;
-  const openPositions = Math.max(state.remoteOpenPositions || 0, localOpenPositions);
+  const openPositions = effectiveOpenPositionCount(state, config, Number(market.timestamp || Date.now()));
   if (openPositions >= config.maxOpenPositions) {
     return { ok: false, reason: 'open_position_exists' };
   }

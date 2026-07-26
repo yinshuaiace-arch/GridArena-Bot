@@ -11,6 +11,7 @@ import {
   minimumPositive,
   quoteMultiplier
 } from './shared.js';
+import { effectiveOpenPositionCount } from '../risk.js';
 
 export function evaluateNvdaClosed({ market, prices, state, config }) {
   const asset = String(market.asset || '').toLowerCase();
@@ -28,8 +29,7 @@ export function evaluateNvdaClosed({ market, prices, state, config }) {
     const closedMinEdge = Number(config.nvdaClosedMinCellEdgeFraction ?? config.minCellEdgeFraction ?? 0.15);
     if (metrics.edgeFraction < closedMinEdge) return { ok: false, reason: 'price_near_cell_edge' };
   }
-  const localOpenPositions = state.positions.filter(position => position.status === 'open').length;
-  const openPositions = Math.max(state.remoteOpenPositions || 0, localOpenPositions);
+  const openPositions = effectiveOpenPositionCount(state, config, Number(market.timestamp || Date.now()));
   if (openPositions >= config.maxOpenPositions) {
     return { ok: false, reason: 'open_position_exists' };
   }

@@ -1,10 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  countActiveOpenPositions, effectiveOpenPositionCount, isStaleOpenPosition,
   recordOpened, recordSettlement, sharedDailyPnl,
   updateDailyLossCircuit, updateLossStreakCircuit, walletDailyPnl
 } from '../src/risk.js';
 import { NVDA_RTH_LOCK_PROFILE } from '../src/strategies/nvda-rth-lock.js';
+
+test('treats open positions past settlement grace as stale', () => {
+  const now = Date.parse('2026-07-26T10:00:00Z');
+  const stale = {
+    status: 'open',
+    timebucket: '2026-07-25T16:30:00Z'
+  };
+  const fresh = {
+    status: 'open',
+    timebucket: '2026-07-26T09:55:00Z'
+  };
+  assert.equal(isStaleOpenPosition(stale, now, 900), true);
+  assert.equal(isStaleOpenPosition(fresh, now, 900), false);
+  assert.equal(countActiveOpenPositions([stale, fresh], { now, staleSeconds: 900 }), 1);
+});
+
+test('does not let stale remote opens block max-open gate', () => {
+  const now = Date.parse('2026-07-26T10:00:00Z');
+  const state = {
+    remoteOpenPositions: 0,
+    positions: [{
+      status: 'open',
+      expiresAt: '2026-07-25T16:30:00Z',
+      amount: 100,
+      asset: 'nvda'
+    }]
+  };
+  assert.equal(effectiveOpenPositionCount(state, { staleOpenPositionSeconds: 900 }, now), 0);
+  assert.equal(effectiveOpenPositionCount({
+    ...state,
+    remoteOpenPositions: 1,
+    positions: [{ status: 'open', expiresAt: now + 60_000 }]
+  }, { staleOpenPositionSeconds: 900 }, now), 1);
+});
 
 test('starts a persistent cooldown when the loss streak limit is reached', () => {
   const now = 1_000_000;
